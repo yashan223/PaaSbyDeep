@@ -2,6 +2,8 @@ import client from './client';
 
 export const getSettings = () => client.get('/settings').then((r) => r.data);
 
+export const getPublicSettings = () => client.get('/settings/public').then((r) => r.data);
+
 export const updateSettings = (data) => client.put('/settings', data).then((r) => r.data);
 
 export const updateAccount = (data) => client.put('/settings/account', data).then((r) => r.data);

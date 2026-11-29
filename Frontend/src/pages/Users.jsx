@@ -90,10 +90,10 @@ function ResetPasswordModal({ targetUser, onClose, onSaved }) {
 
 function Users() {
   const { user: currentUser } = useAuth();
-  const isAdmin = (currentUser?.role || 'admin') === 'admin';
+  const isAdmin = (currentUser?.role || 'user') === 'admin';
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(isAdmin);
-  const [form, setForm] = useState({ username: '', password: '', role: 'operator' });
+  const [form, setForm] = useState({ username: '', password: '', role: 'user' });
   const [creating, setCreating] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState('');
@@ -144,7 +144,7 @@ function Users() {
         password: form.password,
         role: form.role,
       });
-      setForm({ username: '', password: '', role: 'operator' });
+      setForm({ username: '', password: '', role: 'user' });
       setNotice(`User '${created.username}' (${created.role}) created.`);
       await loadUsers();
     } catch (err) {
@@ -222,7 +222,7 @@ function Users() {
         <div className="domain-env-item">
           <Shield size={13} style={{ color: 'var(--info-text)' }} />
           <span className="domain-env-note">
-            <strong>Admin:</strong> Full platform &amp; user control · <strong>Operator:</strong> Deploy apps, domains &amp; SSL · <strong>Viewer:</strong> Read-only access (secrets masked)
+            <strong>Admin:</strong> Full platform, infrastructure &amp; user control · <strong>User:</strong> Deploy apps, manage domains, databases &amp; view logs
           </span>
         </div>
       </div>
@@ -264,9 +264,8 @@ function Users() {
               value={form.role}
               onChange={(e) => setForm((f) => ({ ...f, role: e.target.value }))}
             >
-              <option value="operator">Operator</option>
+              <option value="user">User</option>
               <option value="admin">Admin</option>
-              <option value="viewer">Viewer</option>
             </select>
           </div>
           <div className="domain-add-submit">
@@ -305,18 +304,17 @@ function Users() {
                       </td>
                       <td>
                         {isSelf ? (
-                          <span className="project-type-pill">{u.role || 'admin'}</span>
+                          <span className="project-type-pill">{u.role === 'admin' ? 'admin' : 'user'}</span>
                         ) : (
                           <select
                             className="form-input user-role-select"
-                            value={u.role || 'admin'}
+                            value={u.role === 'admin' ? 'admin' : 'user'}
                             disabled={busyId === u.id}
                             onChange={(e) => handleRoleChange(u, e.target.value)}
                             aria-label={`Role for ${u.username}`}
                           >
                             <option value="admin">admin</option>
-                            <option value="operator">operator</option>
-                            <option value="viewer">viewer</option>
+                            <option value="user">user</option>
                           </select>
                         )}
                       </td>

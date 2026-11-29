@@ -10,7 +10,7 @@ import { formatBytes } from '../utils/format';
 
 function Nodes() {
   const { user } = useAuth();
-  const isAdmin = (user?.role || 'admin') === 'admin';
+  const isAdmin = (user?.role || 'user') === 'admin';
   const { subscribe } = useWebSocket();
 
   const [localNode, setLocalNode] = useState(null);

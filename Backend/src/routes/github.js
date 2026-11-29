@@ -164,7 +164,7 @@ router.get('/status', async (req, res) => {
   }
 });
 
-router.get('/oauth/url', requireRole('admin', 'operator'), (req, res) => {
+router.get('/oauth/url', requireRole('admin'), (req, res) => {
   const oauth = getOAuthConfig(req);
   if (!oauth.configured) {
     return res.status(400).json({
@@ -188,7 +188,7 @@ router.get('/oauth/url', requireRole('admin', 'operator'), (req, res) => {
   return res.json({ url: `https://github.com/login/oauth/authorize?${params.toString()}` });
 });
 
-router.post('/connect', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/connect', requireRole('admin'), async (req, res) => {
   const { token } = req.body;
   if (!token || typeof token !== 'string' || !token.trim()) {
     return res.status(400).json({ error: 'GitHub Personal Access Token is required.' });
@@ -204,7 +204,7 @@ router.post('/connect', requireRole('admin', 'operator'), async (req, res) => {
   }
 });
 
-router.delete('/connection', requireRole('admin', 'operator'), async (req, res) => {
+router.delete('/connection', requireRole('admin'), async (req, res) => {
   try {
     const sql = getDb();
     await sql`DELETE FROM github_connections WHERE user_id = ${req.user.id}`;
@@ -357,7 +357,7 @@ router.get('/detect', async (req, res) => {
   }
 });
 
-router.post('/apps/:appId/webhook', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/apps/:appId/webhook', requireRole('admin'), async (req, res) => {
   const appId = Number.parseInt(req.params.appId, 10);
   if (!Number.isInteger(appId) || appId <= 0) {
     return res.status(400).json({ error: 'Invalid application ID.' });

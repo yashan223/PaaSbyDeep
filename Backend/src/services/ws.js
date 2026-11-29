@@ -46,9 +46,9 @@ function sendJson(ws, payload) {
 }
 
 async function handleExecMessage(ws, execSessions, msg) {
-  const role = ws.user?.role || 'viewer';
-  if (role !== 'admin' && role !== 'operator') {
-    sendJson(ws, { type: 'exec:error', error: 'Viewer accounts cannot open container shell sessions.' });
+  const role = ws.user?.role || 'user';
+  if (role !== 'admin' && role !== 'user') {
+    sendJson(ws, { type: 'exec:error', error: 'You do not have permission to open container shell sessions.' });
     return;
   }
 

@@ -6,7 +6,7 @@ import { useWebSocket } from '../context/WebSocketContext';
 
 function AuditLogs() {
   const { user } = useAuth();
-  const isAdmin = (user?.role || 'admin') === 'admin';
+  const isAdmin = (user?.role || 'user') === 'admin';
   const { subscribe } = useWebSocket();
 
   const [entries, setEntries] = useState([]);

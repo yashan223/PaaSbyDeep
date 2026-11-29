@@ -37,7 +37,7 @@ function StatCard({ icon, label, value, color }) {
 
 function Dashboard() {
   const { user } = useAuth();
-  const canManage = user?.role === 'admin' || user?.role === 'operator';
+  const canManage = ['admin', 'user'].includes(user?.role || 'user');
   const { apps, setApps, loading, error, fetchApps } = useApps();
   const { connected, systemStats: wsStats, subscribe } = useWebSocket();
   const [polledStats, setPolledStats] = useState(null);

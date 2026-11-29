@@ -122,7 +122,7 @@ router.post('/', requireRole('admin'), async (req, res) => {
   }
 });
 
-router.post('/:id/probe', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/:id/probe', requireRole('admin'), async (req, res) => {
   const nodeId = parseId(req.params.id);
   if (!nodeId) return res.status(400).json({ error: 'Invalid node ID.' });
 

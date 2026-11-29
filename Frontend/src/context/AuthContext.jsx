@@ -8,7 +8,9 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
     try {
       const stored = localStorage.getItem('paas_user');
-      return stored ? JSON.parse(stored) : null;
+      if (!stored) return null;
+      const parsed = JSON.parse(stored);
+      return parsed ? { ...parsed, role: parsed.role === 'admin' ? 'admin' : 'user' } : null;
     } catch {
       return null;
     }
@@ -36,7 +38,7 @@ export function AuthProvider({ children }) {
     getMe()
       .then((me) => {
         if (!active || !me) return;
-        const synced = { id: me.id, username: me.username, role: me.role || 'admin' };
+        const synced = { id: me.id, username: me.username, role: me.role === 'admin' ? 'admin' : 'user' };
         localStorage.setItem('paas_user', JSON.stringify(synced));
         setUser(synced);
       })

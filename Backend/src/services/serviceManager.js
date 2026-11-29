@@ -235,9 +235,8 @@ export function buildConnectionString(service, host, port, { maskSecret = false 
   return '';
 }
 
-export function serializeService(service, publicHost = 'localhost', role = 'admin') {
+export function serializeService(service, publicHost = 'localhost') {
   const tpl = SERVICE_TEMPLATES[service.service_type] || {};
-  const isViewer = role === 'viewer';
   const publicAccess = Boolean(service.public_access);
   const containerHost = getContainerName(service);
   const externalHost = publicAccess ? publicHost : '127.0.0.1';
@@ -258,19 +257,15 @@ export function serializeService(service, publicHost = 'localhost', role = 'admi
     public_access: publicAccess,
     public_host: publicHost,
     console_url: consoleUrl,
-    ssh_tunnel_cmd: !publicAccess && !isViewer
+    ssh_tunnel_cmd: !publicAccess
       ? `ssh -N -L ${tunnelPort}:127.0.0.1:${tunnelPort} root@${publicHost}`
       : '',
-    access_key: service.service_type === 'minio' ? (isViewer ? '••••••••' : (service.username || 'paasadmin')) : undefined,
-    secret_key: service.service_type === 'minio' ? (isViewer ? '••••••••' : rawPass) : undefined,
+    access_key: service.service_type === 'minio' ? (service.username || 'paasadmin') : undefined,
+    secret_key: service.service_type === 'minio' ? rawPass : undefined,
     suggested_env_key: tpl.envKey || 'SERVICE_URL',
     container_hostname: containerHost,
-    internal_url: buildConnectionString(service, containerHost, tpl.containerPort || service.port, {
-      maskSecret: isViewer,
-    }),
-    external_url: buildConnectionString(service, externalHost, service.port, {
-      maskSecret: isViewer,
-    }),
+    internal_url: buildConnectionString(service, containerHost, tpl.containerPort || service.port),
+    external_url: buildConnectionString(service, externalHost, service.port),
   };
 }
 

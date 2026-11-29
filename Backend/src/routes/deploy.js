@@ -59,7 +59,7 @@ router.get('/queue', (_req, res) => {
   return res.json(getQueueStatus());
 });
 
-router.post('/deployments/:deploymentId/cancel', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/deployments/:deploymentId/cancel', requireRole('admin', 'user'), async (req, res) => {
   const deploymentId = parseId(req.params.deploymentId);
   if (!deploymentId) return res.status(400).json({ error: 'Invalid deployment ID.' });
 
@@ -79,7 +79,7 @@ router.post('/deployments/:deploymentId/cancel', requireRole('admin', 'operator'
   }
 });
 
-router.post('/:id/run-now', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/:id/run-now', requireRole('admin', 'user'), async (req, res) => {
   const appId = parseId(req.params.id);
   if (!appId) return res.status(400).json({ error: 'Invalid application ID.' });
 
@@ -98,7 +98,7 @@ router.post('/:id/run-now', requireRole('admin', 'operator'), async (req, res) =
   }
 });
 
-router.post('/:id/deploy', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/:id/deploy', requireRole('admin', 'user'), async (req, res) => {
   const appId = parseId(req.params.id);
   if (!appId) return res.status(400).json({ error: 'Invalid application ID.' });
 
@@ -123,7 +123,7 @@ router.post('/:id/deploy', requireRole('admin', 'operator'), async (req, res) =>
   }
 });
 
-router.post('/:id/rollback', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/:id/rollback', requireRole('admin', 'user'), async (req, res) => {
   const appId = parseId(req.params.id);
   const deploymentId = parseId(req.body?.deploymentId ?? req.body?.deployment_id);
   if (!appId) return res.status(400).json({ error: 'Invalid application ID.' });
@@ -151,7 +151,7 @@ router.post('/:id/rollback', requireRole('admin', 'operator'), async (req, res) 
   }
 });
 
-router.post('/:id/restart', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/:id/restart', requireRole('admin', 'user'), async (req, res) => {
   const appId = parseId(req.params.id);
   if (!appId) return res.status(400).json({ error: 'Invalid application ID.' });
 
@@ -178,7 +178,7 @@ router.post('/:id/restart', requireRole('admin', 'operator'), async (req, res) =
   }
 });
 
-router.post('/:id/stop', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/:id/stop', requireRole('admin', 'user'), async (req, res) => {
   const appId = parseId(req.params.id);
   if (!appId) return res.status(400).json({ error: 'Invalid application ID.' });
 

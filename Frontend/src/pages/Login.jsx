@@ -24,7 +24,11 @@ function Login() {
     setError('');
     try {
       const data = await loginApi(username.trim(), password);
-      login(data.token, data.user || { id: data.id, username: data.username || username.trim(), role: data.role || 'admin' });
+      login(data.token, data.user || {
+        id: data.id,
+        username: data.username || username.trim(),
+        role: data.role === 'admin' ? 'admin' : 'user',
+      });
       navigate('/');
     } catch (err) {
       setError(err?.response?.data?.error || err?.response?.data?.message || 'Invalid credentials. Please try again.');

@@ -3,22 +3,24 @@ import { LayoutDashboard, Box, Globe, Database, Terminal, Github, Users, Clipboa
 import { useAuth } from '../context/AuthContext';
 import { useState, useEffect } from 'react';
 import { getGithubStatus } from '../api/github';
-import { getSettings } from '../api/settings';
+import { getPublicSettings } from '../api/settings';
 
 function Sidebar({ isOpen = false, onClose }) {
   const { logout, user } = useAuth();
   const navigate = useNavigate();
+  const isAdmin = (user?.role || 'user') === 'admin';
   const [ghConnected, setGhConnected] = useState(false);
   const [platformName, setPlatformName] = useState('PaaSbyDeep');
 
   useEffect(() => {
     const refresh = () => {
+      if (!isAdmin) return;
       getGithubStatus()
         .then((d) => setGhConnected(Boolean(d.connected)))
         .catch(() => {});
     };
     refresh();
-    getSettings()
+    getPublicSettings()
       .then((res) => {
         if (res?.settings?.platform_name) setPlatformName(res.settings.platform_name);
       })
@@ -34,7 +36,7 @@ function Sidebar({ isOpen = false, onClose }) {
       window.removeEventListener('github-connection-changed', refresh);
       window.removeEventListener('platform-settings-changed', onSettingsChanged);
     };
-  }, []);
+  }, [isAdmin]);
 
   const handleLogout = () => {
     onClose?.();
@@ -104,14 +106,6 @@ function Sidebar({ isOpen = false, onClose }) {
             <span>Databases</span>
           </NavLink>
           <NavLink
-            to="/nodes"
-            onClick={handleNavClick}
-            className={({ isActive }) => `sidebar-link${isActive ? ' sidebar-link--active' : ''}`}
-          >
-            <Cpu size={16} />
-            <span>Nodes</span>
-          </NavLink>
-          <NavLink
             to="/logs"
             onClick={handleNavClick}
             className={({ isActive }) => `sidebar-link${isActive ? ' sidebar-link--active' : ''}`}
@@ -119,17 +113,25 @@ function Sidebar({ isOpen = false, onClose }) {
             <Terminal size={16} />
             <span>Live Logs</span>
           </NavLink>
-          <NavLink
-            to="/github"
-            onClick={handleNavClick}
-            className={({ isActive }) => `sidebar-link${isActive ? ' sidebar-link--active' : ''}`}
-          >
-            <Github size={16} />
-            <span>GitHub</span>
-            {ghConnected && <span className="sidebar-dot-connected" title="Connected" />}
-          </NavLink>
-          {(user?.role || 'admin') === 'admin' && (
+          {isAdmin && (
             <>
+              <NavLink
+                to="/nodes"
+                onClick={handleNavClick}
+                className={({ isActive }) => `sidebar-link${isActive ? ' sidebar-link--active' : ''}`}
+              >
+                <Cpu size={16} />
+                <span>Nodes</span>
+              </NavLink>
+              <NavLink
+                to="/github"
+                onClick={handleNavClick}
+                className={({ isActive }) => `sidebar-link${isActive ? ' sidebar-link--active' : ''}`}
+              >
+                <Github size={16} />
+                <span>GitHub</span>
+                {ghConnected && <span className="sidebar-dot-connected" title="Connected" />}
+              </NavLink>
               <NavLink
                 to="/users"
                 onClick={handleNavClick}

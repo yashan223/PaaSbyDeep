@@ -145,7 +145,7 @@ router.get('/app/:appId', async (req, res) => {
   }
 });
 
-router.post('/', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/', requireRole('admin', 'user'), async (req, res) => {
   const appId = parseId(req.body?.appId ?? req.body?.app_id);
   const serviceId = parseId(req.body?.serviceId ?? req.body?.service_id);
   const rawTarget = String(req.body?.serviceTarget ?? req.body?.service_target ?? 's3').toLowerCase();
@@ -289,7 +289,7 @@ router.get('/:id/nginx-config', async (req, res) => {
   }
 });
 
-router.post('/:id/nginx-sync', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/:id/nginx-sync', requireRole('admin', 'user'), async (req, res) => {
   const domainId = parseId(req.params.id);
   if (!domainId) return res.status(400).json({ error: 'Invalid domain ID.' });
 
@@ -332,7 +332,7 @@ router.post('/:id/nginx-sync', requireRole('admin', 'operator'), async (req, res
   }
 });
 
-router.post('/:id/ssl', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/:id/ssl', requireRole('admin', 'user'), async (req, res) => {
   const domainId = parseId(req.params.id);
   if (!domainId) return res.status(400).json({ error: 'Invalid domain ID.' });
 
@@ -423,7 +423,7 @@ router.post('/:id/ssl', requireRole('admin', 'operator'), async (req, res) => {
   }
 });
 
-router.post('/renew', requireRole('admin', 'operator'), async (_req, res) => {
+router.post('/renew', requireRole('admin', 'user'), async (_req, res) => {
   try {
     const result = await renewAllCertbotSsl();
     const sql = getDb();
@@ -448,7 +448,7 @@ router.post('/renew', requireRole('admin', 'operator'), async (_req, res) => {
   }
 });
 
-router.delete('/:id', requireRole('admin', 'operator'), async (req, res) => {
+router.delete('/:id', requireRole('admin', 'user'), async (req, res) => {
   const domainId = parseId(req.params.id);
   if (!domainId) return res.status(400).json({ error: 'Invalid domain ID.' });
 

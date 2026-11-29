@@ -23,6 +23,11 @@ function ProtectedRoute({ children }) {
   return isAuthenticated ? children : <Navigate to="/login" replace />;
 }
 
+function AdminRoute({ children }) {
+  const { user } = useAuth();
+  return (user?.role || 'user') === 'admin' ? children : <Navigate to="/" replace />;
+}
+
 function AppRoutes() {
   return (
     <Routes>
@@ -43,11 +48,11 @@ function AppRoutes() {
         <Route path="domains" element={<Domains />} />
         <Route path="databases" element={<Services />} />
         <Route path="services" element={<Services />} />
-        <Route path="nodes" element={<Nodes />} />
+        <Route path="nodes" element={<AdminRoute><Nodes /></AdminRoute>} />
         <Route path="logs" element={<LiveLogs />} />
-        <Route path="github" element={<GitHubConnect />} />
-        <Route path="users" element={<Users />} />
-        <Route path="audit" element={<AuditLogs />} />
+        <Route path="github" element={<AdminRoute><GitHubConnect /></AdminRoute>} />
+        <Route path="users" element={<AdminRoute><Users /></AdminRoute>} />
+        <Route path="audit" element={<AdminRoute><AuditLogs /></AdminRoute>} />
         <Route path="settings" element={<Settings />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

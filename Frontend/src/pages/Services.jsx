@@ -20,7 +20,7 @@ import { DEFAULT_SERVICE_TEMPLATES } from '../utils/serviceTemplates';
 
 function Services() {
   const { user } = useAuth();
-  const canManage = user?.role === 'admin' || user?.role === 'operator';
+  const canManage = ['admin', 'user'].includes(user?.role || 'user');
   const { subscribe } = useWebSocket();
   const { apps, fetchApps } = useApps();
 

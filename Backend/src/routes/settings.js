@@ -33,7 +33,23 @@ async function checkDockerStatus() {
   }
 }
 
-router.get('/', async (_req, res) => {
+// Non-sensitive branding data available to every signed-in account.
+router.get('/public', async (_req, res) => {
+  try {
+    const settings = await getPlatformSettings();
+    return res.json({
+      settings: {
+        platform_name: settings.platform_name,
+        public_url: settings.public_url,
+      },
+    });
+  } catch (err) {
+    console.error('[Settings] Public load error:', err.message);
+    return res.status(500).json({ error: 'Failed to load platform branding.' });
+  }
+});
+
+router.get('/', requireRole('admin'), async (_req, res) => {
   try {
     const [settings, dockerConnected, domainSystem] = await Promise.all([
       getPlatformSettings(),
@@ -143,7 +159,7 @@ router.put('/account', async (req, res) => {
       WHERE id = ${user.id}
     `;
 
-    const role = user.role || 'admin';
+    const role = user.role === 'admin' ? 'admin' : 'user';
     const token = jwt.sign(
       { id: user.id, username: nextUsername, role, tv: nextTokenVersion },
       process.env.JWT_SECRET,
@@ -166,7 +182,7 @@ router.put('/account', async (req, res) => {
   }
 });
 
-router.get('/dashboard-nginx-config', async (req, res) => {
+router.get('/dashboard-nginx-config', requireRole('admin'), async (req, res) => {
   try {
     const settings = await getPlatformSettings();
     const domain = sanitizeDomain(req.query.domain || settings.dashboard_domain);

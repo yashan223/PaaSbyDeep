@@ -32,7 +32,8 @@ function AppDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const canManage = user?.role === 'admin' || user?.role === 'operator';
+  const isAdmin = (user?.role || 'user') === 'admin';
+  const canManage = ['admin', 'user'].includes(user?.role || 'user');
 
   const [app, setApp] = useState(null);
   const [logs, setLogs] = useState('');
@@ -779,7 +780,7 @@ function AppDetail() {
                 ? 'GitLab: Push / Merge Request Hook with Secret Token = WEBHOOK_SECRET.'
                 : 'Bitbucket: Append ?token=WEBHOOK_SECRET or set HMAC SHA-256 secret.'}
           </p>
-          {ghConnected && webhookProvider === 'github' && (app.repo_url || '').includes('github.com') && (
+          {isAdmin && ghConnected && webhookProvider === 'github' && (app.repo_url || '').includes('github.com') && (
             <div style={{ marginTop: '12px' }}>
               <button
                 className="btn btn-secondary btn-sm"

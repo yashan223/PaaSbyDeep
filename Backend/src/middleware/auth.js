@@ -38,10 +38,14 @@ export async function verifyUserToken(token) {
     throw err;
   }
 
+  // Only two roles exist: 'admin' (full platform control) and 'user' (basic access).
+  // Any legacy value (operator/viewer) or missing role is treated as 'user'.
+  const role = user.role === 'admin' ? 'admin' : 'user';
+
   return {
     id: user.id,
     username: user.username,
-    role: user.role || 'admin',
+    role,
     token_version: Number(user.token_version || 1),
   };
 }
@@ -63,11 +67,11 @@ export async function authenticate(req, res, next) {
 }
 
 /**
- * Restrict route access to specific user roles (e.g. 'admin', 'operator').
+ * Restrict route access to specific user roles ('admin' or 'user').
  */
 export function requireRole(...allowedRoles) {
   return (req, res, next) => {
-    const role = req.user?.role || 'viewer';
+    const role = req.user?.role || 'user';
     if (!allowedRoles.includes(role)) {
       return res.status(403).json({
         error: `Access denied. Requires ${allowedRoles.join(' or ')} role.`,

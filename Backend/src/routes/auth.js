@@ -34,7 +34,7 @@ router.post('/login', async (req, res) => {
 
     await sql`UPDATE users SET last_login_at = NOW() WHERE id = ${user.id}`;
 
-    const role = user.role || 'admin';
+    const role = user.role === 'admin' ? 'admin' : 'user';
     const tokenVersion = Number(user.token_version || 1);
     const token = jwt.sign(
       { id: user.id, username: user.username, role, tv: tokenVersion },

@@ -8,7 +8,7 @@ const router = Router();
 router.use(authenticate);
 router.use(requireRole('admin'));
 
-const VALID_ROLES = new Set(['admin', 'operator', 'viewer']);
+const VALID_ROLES = new Set(['admin', 'user']);
 
 function parseId(raw) {
   const id = Number.parseInt(raw, 10);
@@ -51,7 +51,7 @@ router.get('/', async (_req, res) => {
 router.post('/', async (req, res) => {
   const username = validateUsername(req.body?.username);
   const password = req.body?.password;
-  const role = String(req.body?.role || 'operator').trim().toLowerCase();
+  const role = String(req.body?.role || 'user').trim().toLowerCase();
   const isActive = req.body?.is_active !== false;
 
   if (!username) {
@@ -63,7 +63,7 @@ router.post('/', async (req, res) => {
     return res.status(400).json({ error: 'Password must be between 8 and 128 characters.' });
   }
   if (!VALID_ROLES.has(role)) {
-    return res.status(400).json({ error: 'Role must be admin, operator, or viewer.' });
+    return res.status(400).json({ error: 'Role must be admin or user.' });
   }
 
   try {
@@ -104,9 +104,9 @@ router.put('/:id', async (req, res) => {
 
     const nextRole = req.body?.role !== undefined
       ? String(req.body.role).trim().toLowerCase()
-      : (existing.role || 'admin');
+      : (existing.role === 'admin' ? 'admin' : 'user');
     if (!VALID_ROLES.has(nextRole)) {
-      return res.status(400).json({ error: 'Role must be admin, operator, or viewer.' });
+      return res.status(400).json({ error: 'Role must be admin or user.' });
     }
 
     const nextActive = req.body?.is_active !== undefined

@@ -25,7 +25,6 @@ const router = Router();
 router.use(authenticate);
 
 const ALLOWED_APP_TYPES = new Set(['web', 'worker', 'cron', 'compose']);
-const SENSITIVE_ENV_KEY = /TOKEN|SECRET|KEY|PASSWORD|PASSWD|PASS|CREDENTIAL|AUTH|DATABASE_URL/i;
 
 function parseId(raw) {
   const id = Number.parseInt(raw, 10);
@@ -48,14 +47,9 @@ function parseJsonArrayField(val) {
   return [];
 }
 
-function serializeApp(app, role = 'admin') {
+function serializeApp(app) {
   const { github_token, ...rest } = app;
-  const rawEnv = typeof rest.env_vars === 'object' && rest.env_vars !== null ? rest.env_vars : {};
-  const envVars = role === 'viewer'
-    ? Object.fromEntries(
-        Object.entries(rawEnv).map(([k, v]) => [k, SENSITIVE_ENV_KEY.test(k) ? '[REDACTED]' : v])
-      )
-    : rawEnv;
+  const envVars = typeof rest.env_vars === 'object' && rest.env_vars !== null ? rest.env_vars : {};
 
   return {
     ...rest,
@@ -356,7 +350,7 @@ router.get('/', async (req, res) => {
       LEFT JOIN cluster_nodes cn ON cn.id = a.target_node_id
       ORDER BY a.created_at DESC
     `;
-    return res.json(apps.map((a) => serializeApp(a, req.user?.role)));
+    return res.json(apps.map((a) => serializeApp(a)));
   } catch (err) {
     console.error('[Apps] List error:', err.message);
     return res.status(500).json({ error: 'Failed to fetch applications.' });
@@ -386,7 +380,7 @@ router.get('/stats/summary', async (_req, res) => {
   }
 });
 
-router.post('/', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/', requireRole('admin', 'user'), async (req, res) => {
   try {
     const sql = getDb();
     const cfg = await parseAppPayload(sql, req.body || {});
@@ -454,14 +448,14 @@ router.get('/:id', async (req, res) => {
     const deployments = await sql`
       SELECT * FROM deployments WHERE app_id = ${appId} ORDER BY id DESC LIMIT 15
     `;
-    return res.json({ ...serializeApp(rows[0], req.user?.role), deployments });
+    return res.json({ ...serializeApp(rows[0]), deployments });
   } catch (err) {
     console.error('[Apps] Get error:', err.message);
     return res.status(500).json({ error: 'Failed to fetch application.' });
   }
 });
 
-router.put('/:id', requireRole('admin', 'operator'), async (req, res) => {
+router.put('/:id', requireRole('admin', 'user'), async (req, res) => {
   const appId = parseId(req.params.id);
   if (!appId) return res.status(400).json({ error: 'Invalid application ID.' });
 
@@ -523,7 +517,7 @@ router.put('/:id', requireRole('admin', 'operator'), async (req, res) => {
   }
 });
 
-router.post('/:id/scale', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/:id/scale', requireRole('admin', 'user'), async (req, res) => {
   const appId = parseId(req.params.id);
   if (!appId) return res.status(400).json({ error: 'Invalid application ID.' });
 
@@ -559,7 +553,7 @@ router.get('/:id/previews', async (req, res) => {
   }
 });
 
-router.post('/:id/previews', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/:id/previews', requireRole('admin', 'user'), async (req, res) => {
   const appId = parseId(req.params.id);
   if (!appId) return res.status(400).json({ error: 'Invalid application ID.' });
 
@@ -592,7 +586,7 @@ router.post('/:id/previews', requireRole('admin', 'operator'), async (req, res) 
   }
 });
 
-router.delete('/:id/previews/:previewId', requireRole('admin', 'operator'), async (req, res) => {
+router.delete('/:id/previews/:previewId', requireRole('admin', 'user'), async (req, res) => {
   const previewId = parseId(req.params.previewId);
   if (!previewId) return res.status(400).json({ error: 'Invalid preview ID.' });
 
@@ -604,7 +598,7 @@ router.delete('/:id/previews/:previewId', requireRole('admin', 'operator'), asyn
   }
 });
 
-router.delete('/:id', requireRole('admin', 'operator'), async (req, res) => {
+router.delete('/:id', requireRole('admin', 'user'), async (req, res) => {
   const appId = parseId(req.params.id);
   if (!appId) return res.status(400).json({ error: 'Invalid application ID.' });
 

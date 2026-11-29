@@ -119,7 +119,7 @@ function ContainerTerminal({ appId, appName, running, canExec }) {
   if (!canExec) {
     return (
       <div className="empty-state-sm">
-        Interactive container terminal access requires Operator or Administrator privileges.
+        You do not have permission to open an interactive container terminal.
       </div>
     );
   }

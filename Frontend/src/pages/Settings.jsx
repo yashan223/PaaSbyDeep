@@ -31,7 +31,7 @@ function formatUptime(seconds) {
 
 function Settings() {
   const { user, login } = useAuth();
-  const isAdmin = (user?.role || 'admin') === 'admin';
+  const isAdmin = (user?.role || 'user') === 'admin';
 
   const [loading, setLoading] = useState(true);
   const [runtime, setRuntime] = useState(null);
@@ -56,7 +56,7 @@ function Settings() {
 
   const [accountForm, setAccountForm] = useState({
     currentPassword: '',
-    newUsername: user?.username || 'admin',
+    newUsername: user?.username || '',
     newPassword: '',
     confirmPassword: '',
   });
@@ -74,6 +74,7 @@ function Settings() {
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
+    if (!isAdmin) return undefined;
     let active = true;
     getSettings()
       .then((res) => {
@@ -109,13 +110,11 @@ function Settings() {
         if (active) setLoading(false);
       });
 
-    if (isAdmin) {
-      getDockerDiskUsage()
-        .then((df) => {
-          if (active) setDockerDf(df);
-        })
-        .catch(() => {});
-    }
+    getDockerDiskUsage()
+      .then((df) => {
+        if (active) setDockerDf(df);
+      })
+      .catch(() => {});
     return () => { active = false; };
   }, [isAdmin]);
 
@@ -167,7 +166,7 @@ function Settings() {
       login(res.token, {
         id: res.id || user?.id,
         username: res.username,
-        role: res.role || user?.role || 'admin',
+        role: res.role === 'admin' ? 'admin' : (user?.role === 'admin' ? 'admin' : 'user'),
       });
       setAccountForm((prev) => ({
         ...prev,
@@ -333,7 +332,7 @@ function Settings() {
     }).catch(() => {});
   };
 
-  if (loading) {
+  if (loading && isAdmin) {
     return (
       <div className="page">
         <div className="loading-state">Loading management settings…</div>
@@ -344,13 +343,15 @@ function Settings() {
   return (
     <div className="page">
       <div className="page-header">
-        <h2 className="page-heading">Dashboard Management Settings</h2>
+        <h2 className="page-heading">{isAdmin ? 'Dashboard Management Settings' : 'Account Settings'}</h2>
       </div>
 
       {error && <div className="alert alert-error" style={{ marginBottom: '16px' }}>{error}</div>}
       {notice && <div className="alert alert-success" style={{ marginBottom: '16px' }}>{notice}</div>}
 
       <div className="settings-grid">
+        {isAdmin && (
+          <>
         <div className="detail-card">
           <h3 className="detail-card-title" style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
             <SettingsIcon size={14} /> General &amp; Runtime Defaults
@@ -459,14 +460,16 @@ function Settings() {
             </button>
           </form>
         </div>
+          </>
+        )}
 
         <div className="detail-card">
           <h3 className="detail-card-title" style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-            <KeyRound size={14} /> Admin Account Security
+            <KeyRound size={14} /> Account Security
           </h3>
           <form onSubmit={handleUpdateAccount}>
             <div className="form-group">
-              <label className="form-label" htmlFor="accUsername">Admin Username</label>
+              <label className="form-label" htmlFor="accUsername">Username</label>
               <input
                 id="accUsername"
                 type="text"
@@ -520,6 +523,8 @@ function Settings() {
           </form>
         </div>
 
+        {isAdmin && (
+          <>
         <div className="detail-card">
           <div className="settings-card-header">
             <h3 className="detail-card-title" style={{ display: 'flex', alignItems: 'center', gap: '7px', marginBottom: 0 }}>
@@ -762,6 +767,8 @@ function Settings() {
             </div>
           </form>
         </div>
+          </>
+        )}
       </div>
     </div>
   );

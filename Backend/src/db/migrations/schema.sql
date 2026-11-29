@@ -5,17 +5,22 @@ CREATE TABLE IF NOT EXISTS users (
   id            SERIAL PRIMARY KEY,
   username      TEXT   UNIQUE NOT NULL,
   password_hash TEXT   NOT NULL,
-  role          TEXT   DEFAULT 'admin',
+  role          TEXT   DEFAULT 'user',
   is_active     BOOLEAN DEFAULT TRUE,
   token_version INTEGER DEFAULT 1,
   last_login_at TIMESTAMPTZ,
   created_at    TIMESTAMPTZ DEFAULT NOW()
 );
 
-ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT DEFAULT 'admin';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT DEFAULT 'user';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER DEFAULT 1;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
+
+-- Two-role model: 'admin' (full control) and 'user' (basic access).
+-- Legacy operator/viewer accounts are migrated to 'user' on boot.
+ALTER TABLE users ALTER COLUMN role SET DEFAULT 'user';
+UPDATE users SET role = 'user' WHERE role IS NULL OR role NOT IN ('admin', 'user');
 
 -- Multi-VPS worker nodes (cluster)
 CREATE TABLE IF NOT EXISTS cluster_nodes (

@@ -58,7 +58,7 @@ router.get('/', async (req, res) => {
   }
 });
 
-router.post('/', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/', requireRole('admin', 'user'), async (req, res) => {
   const { name, serviceType, service_type, port, databaseName, database_name, password, memoryLimitMb, memory_limit_mb, publicAccess, public_access, autoStart } = req.body || {};
   try {
     const result = await createManagedService(
@@ -106,7 +106,7 @@ router.get('/:id/logs', async (req, res) => {
   }
 });
 
-router.post('/:id/attach', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/:id/attach', requireRole('admin', 'user'), async (req, res) => {
   const serviceId = parseId(req.params.id);
   if (!serviceId) return res.status(400).json({ error: 'Invalid service ID.' });
 
@@ -196,7 +196,7 @@ router.get('/:id/buckets', async (req, res) => {
   }
 });
 
-router.post('/:id/buckets', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/:id/buckets', requireRole('admin', 'user'), async (req, res) => {
   const serviceId = parseId(req.params.id);
   if (!serviceId) return res.status(400).json({ error: 'Invalid service ID.' });
 
@@ -219,7 +219,7 @@ router.post('/:id/buckets', requireRole('admin', 'operator'), async (req, res) =
   }
 });
 
-router.delete('/:id/buckets/:bucketName', requireRole('admin', 'operator'), async (req, res) => {
+router.delete('/:id/buckets/:bucketName', requireRole('admin', 'user'), async (req, res) => {
   const serviceId = parseId(req.params.id);
   if (!serviceId) return res.status(400).json({ error: 'Invalid service ID.' });
 
@@ -238,7 +238,7 @@ router.delete('/:id/buckets/:bucketName', requireRole('admin', 'operator'), asyn
   }
 });
 
-router.post('/:id/access', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/:id/access', requireRole('admin', 'user'), async (req, res) => {
   const serviceId = parseId(req.params.id);
   if (!serviceId) return res.status(400).json({ error: 'Invalid service ID.' });
 
@@ -259,7 +259,7 @@ router.post('/:id/access', requireRole('admin', 'operator'), async (req, res) =>
   }
 });
 
-router.post('/:id/password', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/:id/password', requireRole('admin', 'user'), async (req, res) => {
   const serviceId = parseId(req.params.id);
   if (!serviceId) return res.status(400).json({ error: 'Invalid service ID.' });
 
@@ -308,7 +308,7 @@ router.get('/:id/buckets/:bucketName/objects', async (req, res) => {
 
 router.post(
   '/:id/buckets/:bucketName/objects/upload',
-  requireRole('admin', 'operator'),
+  requireRole('admin', 'user'),
   express.raw({ type: '*/*', limit: '50mb' }),
   async (req, res) => {
     const serviceId = parseId(req.params.id);
@@ -389,7 +389,7 @@ router.post('/:id/buckets/:bucketName/objects/presign', async (req, res) => {
   }
 });
 
-router.delete('/:id/buckets/:bucketName/objects', requireRole('admin', 'operator'), async (req, res) => {
+router.delete('/:id/buckets/:bucketName/objects', requireRole('admin', 'user'), async (req, res) => {
   const serviceId = parseId(req.params.id);
   if (!serviceId) return res.status(400).json({ error: 'Invalid service ID.' });
   const key = String(req.query?.key || req.body?.key || '');
@@ -429,7 +429,7 @@ router.get('/backups/:backupId/download', async (req, res) => {
   }
 });
 
-router.delete('/backups/:backupId', requireRole('admin', 'operator'), async (req, res) => {
+router.delete('/backups/:backupId', requireRole('admin', 'user'), async (req, res) => {
   const backupId = parseId(req.params.backupId);
   if (!backupId) return res.status(400).json({ error: 'Invalid backup ID.' });
 
@@ -457,7 +457,7 @@ router.get('/:id/backups', async (req, res) => {
   }
 });
 
-router.post('/:id/backups', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/:id/backups', requireRole('admin', 'user'), async (req, res) => {
   const serviceId = parseId(req.params.id);
   if (!serviceId) return res.status(400).json({ error: 'Invalid service ID.' });
 
@@ -482,7 +482,7 @@ router.post('/:id/backups', requireRole('admin', 'operator'), async (req, res) =
   }
 });
 
-router.post('/:id/backups/:backupId/restore', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/:id/backups/:backupId/restore', requireRole('admin', 'user'), async (req, res) => {
   const serviceId = parseId(req.params.id);
   const backupId = parseId(req.params.backupId);
   if (!serviceId || !backupId) return res.status(400).json({ error: 'Invalid service or backup ID.' });
@@ -503,7 +503,7 @@ router.post('/:id/backups/:backupId/restore', requireRole('admin', 'operator'), 
   }
 });
 
-router.put('/:id/backup-schedule', requireRole('admin', 'operator'), async (req, res) => {
+router.put('/:id/backup-schedule', requireRole('admin', 'user'), async (req, res) => {
   const serviceId = parseId(req.params.id);
   if (!serviceId) return res.status(400).json({ error: 'Invalid service ID.' });
 
@@ -523,7 +523,7 @@ router.put('/:id/backup-schedule', requireRole('admin', 'operator'), async (req,
   }
 });
 
-router.post('/:id/:action', requireRole('admin', 'operator'), async (req, res) => {
+router.post('/:id/:action', requireRole('admin', 'user'), async (req, res) => {
   const serviceId = parseId(req.params.id);
   if (!serviceId) return res.status(400).json({ error: 'Invalid service ID.' });
 
@@ -547,7 +547,7 @@ router.post('/:id/:action', requireRole('admin', 'operator'), async (req, res) =
   }
 });
 
-router.delete('/:id', requireRole('admin', 'operator'), async (req, res) => {
+router.delete('/:id', requireRole('admin', 'user'), async (req, res) => {
   const serviceId = parseId(req.params.id);
   if (!serviceId) return res.status(400).json({ error: 'Invalid service ID.' });
 
