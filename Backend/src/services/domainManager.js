@@ -6,7 +6,7 @@ import os from 'node:os';
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync, accessSync, constants } from 'fs';
 import { join } from 'path';
 import { promisify } from 'util';
-import { sanitizeDomain, sanitizeEmail, sanitizePort } from '../utils/sanitize.js';
+import { sanitizeDomain, sanitizeEmail, sanitizeName, sanitizePort } from '../utils/sanitize.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -123,15 +123,144 @@ export function readLocalCertInfo(domain) {
   }
 }
 
+function normalizeUpstreamTargets({ port, upstreamPorts, upstreamTargets } = {}) {
+  const candidates = [];
+  if (Array.isArray(upstreamTargets) && upstreamTargets.length > 0) {
+    for (const raw of upstreamTargets) {
+      const str = String(raw || '').trim();
+      if (/^[a-zA-Z0-9.-]+:[0-9]{2,5}$/.test(str)) candidates.push(str);
+    }
+  } else if (Array.isArray(upstreamPorts) && upstreamPorts.length > 0) {
+    for (const p of upstreamPorts) {
+      const sp = sanitizePort(p);
+      if (sp) candidates.push(`127.0.0.1:${sp}`);
+    }
+  } else {
+    const sp = sanitizePort(port);
+    if (sp) candidates.push(`127.0.0.1:${sp}`);
+  }
+  return [...new Set(candidates)];
+}
+
+async function writeAndReloadNginxSite(fileName, configContent) {
+  const availablePath = join(NGINX_SITES_AVAILABLE, fileName);
+  const enabledPath = join(NGINX_SITES_ENABLED, fileName);
+
+  const hasNginx = await hasBinary('nginx');
+  if (!hasNginx) {
+    return {
+      configured: false,
+      configContent,
+      availablePath,
+      warning: 'Nginx is not installed on this host. Apply config manually on your VPS.',
+    };
+  }
+
+  if (process.platform === 'win32') {
+    return {
+      configured: false,
+      configContent,
+      availablePath,
+      warning: 'Automatic Nginx site activation runs on Linux VPS hosts.',
+    };
+  }
+
+  if (isDirWritable(NGINX_SITES_AVAILABLE)) {
+    mkdirSync(NGINX_SITES_AVAILABLE, { recursive: true });
+    writeFileSync(availablePath, configContent, 'utf8');
+  } else {
+    const writeRes = await runPrivileged('tee', [availablePath], { input: configContent, timeout: 10000 });
+    if (!writeRes.ok) {
+      throw new Error(
+        `Unable to write ${availablePath}. Ensure backend runs as root or grant passwordless sudo for nginx/tee/certbot. (${writeRes.output})`
+      );
+    }
+  }
+
+  if (isDirWritable(NGINX_SITES_ENABLED)) {
+    mkdirSync(NGINX_SITES_ENABLED, { recursive: true });
+    if (existsSync(enabledPath)) unlinkSync(enabledPath);
+    symlinkSync(availablePath, enabledPath);
+  } else {
+    const linkRes = await runPrivileged('ln', ['-sf', availablePath, enabledPath], { timeout: 10000 });
+    if (!linkRes.ok) {
+      throw new Error(`Unable to enable Nginx site at ${enabledPath}: ${linkRes.output}`);
+    }
+  }
+
+  const testRes = await runPrivileged('nginx', ['-t'], { timeout: 15000 });
+  if (!testRes.ok) {
+    throw new Error(`Nginx configuration test failed: ${testRes.output}`);
+  }
+
+  const reloadRes = await runPrivileged('systemctl', ['reload', 'nginx'], { timeout: 15000 });
+  if (!reloadRes.ok) {
+    const fallbackReload = await runPrivileged('nginx', ['-s', 'reload'], { timeout: 15000 });
+    if (!fallbackReload.ok) {
+      throw new Error(`Nginx reload failed: ${reloadRes.output || fallbackReload.output}`);
+    }
+  }
+
+  return {
+    configured: true,
+    configContent,
+    availablePath,
+    enabledPath,
+    output: [testRes.output, reloadRes.output].filter(Boolean).join('\n'),
+  };
+}
+
+async function removeAndReloadNginxSite(fileName) {
+  if (process.platform === 'win32') return { removed: false };
+  const hasNginx = await hasBinary('nginx');
+  if (!hasNginx) return { removed: false };
+
+  const availablePath = join(NGINX_SITES_AVAILABLE, fileName);
+  const enabledPath = join(NGINX_SITES_ENABLED, fileName);
+
+  try {
+    if (isDirWritable(NGINX_SITES_ENABLED)) {
+      rmSync(enabledPath, { force: true });
+    } else {
+      await runPrivileged('rm', ['-f', enabledPath], { timeout: 10000 });
+    }
+
+    if (isDirWritable(NGINX_SITES_AVAILABLE)) {
+      rmSync(availablePath, { force: true });
+    } else {
+      await runPrivileged('rm', ['-f', availablePath], { timeout: 10000 });
+    }
+
+    const testRes = await runPrivileged('nginx', ['-t'], { timeout: 15000 });
+    if (testRes.ok) {
+      const reloadRes = await runPrivileged('systemctl', ['reload', 'nginx'], { timeout: 15000 });
+      if (!reloadRes.ok) {
+        await runPrivileged('nginx', ['-s', 'reload'], { timeout: 15000 });
+      }
+    }
+    return { removed: true };
+  } catch (err) {
+    return { removed: false, warning: err.message };
+  }
+}
+
 /**
- * Generate an Nginx reverse-proxy configuration for a domain and upstream localhost port.
- * Includes HTTPS server block automatically when local Let's Encrypt cert files exist.
+ * Generate an Nginx reverse-proxy configuration for a domain and one or more upstream targets.
+ * Supports load balancing across multiple replica ports via an Nginx `upstream` block.
  */
-export function generateNginxConfig({ domain, port, appName = 'app', forceHttpsBlock = false, isS3Proxy = false }) {
+export function generateNginxConfig({
+  domain,
+  port,
+  upstreamPorts = [],
+  upstreamTargets = [],
+  appName = 'app',
+  forceHttpsBlock = false,
+  isS3Proxy = false,
+}) {
   const safeDomain = sanitizeDomain(domain);
-  const safePort = sanitizePort(port);
   if (!safeDomain) throw new Error('Invalid domain name.');
-  if (!safePort) throw new Error('Invalid port.');
+  const targets = normalizeUpstreamTargets({ port, upstreamPorts, upstreamTargets });
+  if (targets.length === 0) throw new Error('Invalid upstream port or target.');
 
   const certInfo = readLocalCertInfo(safeDomain);
   const includeHttps = forceHttpsBlock || certInfo.exists;
@@ -139,8 +268,14 @@ export function generateNginxConfig({ domain, port, appName = 'app', forceHttpsB
   const maxBodySize = isS3Proxy ? '0' : '50m';
   const extraDirectives = isS3Proxy ? '    ignore_invalid_headers off;\n    proxy_buffering off;\n' : '';
 
+  const upstreamName = `paasbydeeep_${safeDomain.replace(/[^a-z0-9]/gi, '_')}`;
+  const upstreamBlock = targets.length > 1
+    ? `upstream ${upstreamName} {\n    least_conn;\n${targets.map((t) => `    server ${t};`).join('\n')}\n}\n\n`
+    : '';
+  const proxyTarget = targets.length > 1 ? `http://${upstreamName}` : `http://${targets[0]}`;
+
   const proxyLocation = `    location / {
-        proxy_pass http://127.0.0.1:${safePort};
+        proxy_pass ${proxyTarget};
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection 'upgrade';
@@ -155,7 +290,7 @@ export function generateNginxConfig({ domain, port, appName = 'app', forceHttpsB
 
   if (!includeHttps) {
     return `${headerComment}
-server {
+${upstreamBlock}server {
     listen 80;
     listen [::]:80;
     server_name ${safeDomain};
@@ -175,7 +310,7 @@ ${proxyLocation}
     : '';
 
   return `${headerComment}
-server {
+${upstreamBlock}server {
     listen 80;
     listen [::]:80;
     server_name ${safeDomain};
@@ -343,81 +478,75 @@ export async function getDomainSystemStatus() {
 /**
  * Write and enable the Nginx site config for a domain, test via `nginx -t`, and reload Nginx.
  */
-export async function syncDomainNginxConfig({ domain, port, appName, isS3Proxy = false }) {
+export async function syncDomainNginxConfig({
+  domain,
+  port,
+  upstreamPorts = [],
+  upstreamTargets = [],
+  appName,
+  isS3Proxy = false,
+}) {
   const safeDomain = sanitizeDomain(domain);
-  const safePort = sanitizePort(port);
   if (!safeDomain) throw new Error('Invalid domain name.');
-  if (!safePort) throw new Error('Invalid application port.');
+  const targets = normalizeUpstreamTargets({ port, upstreamPorts, upstreamTargets });
+  if (targets.length === 0) throw new Error('Invalid application port or upstream target.');
 
-  const configContent = generateNginxConfig({ domain: safeDomain, port: safePort, appName, isS3Proxy });
-  const fileName = getNginxFileName(safeDomain);
-  const availablePath = join(NGINX_SITES_AVAILABLE, fileName);
-  const enabledPath = join(NGINX_SITES_ENABLED, fileName);
+  const configContent = generateNginxConfig({
+    domain: safeDomain,
+    port,
+    upstreamPorts,
+    upstreamTargets: targets,
+    appName,
+    isS3Proxy,
+  });
+  return writeAndReloadNginxSite(getNginxFileName(safeDomain), configContent);
+}
 
-  const hasNginx = await hasBinary('nginx');
-  if (!hasNginx) {
-    return {
-      configured: false,
-      configContent,
-      availablePath,
-      warning: 'Nginx is not installed on this host. Saved domain in database; apply the Nginx config manually on your VPS.',
-    };
+/**
+ * Configure an Nginx load-balancer vhost listening on an app's public port for horizontal replicas.
+ */
+export async function syncAppLoadBalancerNginx({ safeName, publicPort, upstreamTargets = [] }) {
+  const cleanName = sanitizeName(safeName);
+  const safePort = sanitizePort(publicPort);
+  const targets = normalizeUpstreamTargets({ upstreamTargets });
+  if (!cleanName || !safePort || targets.length === 0) {
+    return { configured: false, warning: 'Invalid load-balancer parameters.' };
   }
 
-  if (process.platform === 'win32') {
-    return {
-      configured: false,
-      configContent,
-      availablePath,
-      warning: 'Automatic Nginx site activation runs on Linux VPS hosts. Saved domain in database.',
-    };
-  }
+  const upstreamName = `paasbydeeep_lb_${cleanName.replace(/-/g, '_')}`;
+  const servers = targets.map((t) => `    server ${t};`).join('\n');
+  const content = `# Managed by PaaSbyDeep (Replica Load Balancer for ${cleanName})
+upstream ${upstreamName} {
+    least_conn;
+${servers}
+}
 
-  if (isDirWritable(NGINX_SITES_AVAILABLE)) {
-    mkdirSync(NGINX_SITES_AVAILABLE, { recursive: true });
-    writeFileSync(availablePath, configContent, 'utf8');
-  } else {
-    const writeRes = await runPrivileged('tee', [availablePath], { input: configContent, timeout: 10000 });
-    if (!writeRes.ok) {
-      throw new Error(
-        `Unable to write ${availablePath}. Ensure backend runs as root or grant passwordless sudo for nginx/tee/certbot. (${writeRes.output})`
-      );
+server {
+    listen ${safePort};
+    listen [::]:${safePort};
+    server_name _;
+
+    location / {
+        proxy_pass http://${upstreamName};
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection 'upgrade';
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache_bypass $http_upgrade;
+        proxy_read_timeout 300s;
     }
-  }
+}
+`;
+  return writeAndReloadNginxSite(`paasbydeeep-lb-${cleanName}.conf`, content);
+}
 
-  if (isDirWritable(NGINX_SITES_ENABLED)) {
-    mkdirSync(NGINX_SITES_ENABLED, { recursive: true });
-    if (existsSync(enabledPath)) {
-      unlinkSync(enabledPath);
-    }
-    symlinkSync(availablePath, enabledPath);
-  } else {
-    const linkRes = await runPrivileged('ln', ['-sf', availablePath, enabledPath], { timeout: 10000 });
-    if (!linkRes.ok) {
-      throw new Error(`Unable to enable Nginx site at ${enabledPath}: ${linkRes.output}`);
-    }
-  }
-
-  const testRes = await runPrivileged('nginx', ['-t'], { timeout: 15000 });
-  if (!testRes.ok) {
-    throw new Error(`Nginx configuration test failed: ${testRes.output}`);
-  }
-
-  const reloadRes = await runPrivileged('systemctl', ['reload', 'nginx'], { timeout: 15000 });
-  if (!reloadRes.ok) {
-    const fallbackReload = await runPrivileged('nginx', ['-s', 'reload'], { timeout: 15000 });
-    if (!fallbackReload.ok) {
-      throw new Error(`Nginx reload failed: ${reloadRes.output || fallbackReload.output}`);
-    }
-  }
-
-  return {
-    configured: true,
-    configContent,
-    availablePath,
-    enabledPath,
-    output: [testRes.output, reloadRes.output].filter(Boolean).join('\n'),
-  };
+export async function removeAppLoadBalancerNginx(safeName) {
+  const cleanName = sanitizeName(safeName);
+  if (!cleanName) return { removed: false };
+  return removeAndReloadNginxSite(`paasbydeeep-lb-${cleanName}.conf`);
 }
 
 /**
@@ -425,51 +554,30 @@ export async function syncDomainNginxConfig({ domain, port, appName, isS3Proxy =
  */
 export async function removeDomainNginxConfig(domain) {
   const safeDomain = sanitizeDomain(domain);
-  if (!safeDomain || process.platform === 'win32') return { removed: false };
-
-  const hasNginx = await hasBinary('nginx');
-  if (!hasNginx) return { removed: false };
-
-  const fileName = getNginxFileName(safeDomain);
-  const availablePath = join(NGINX_SITES_AVAILABLE, fileName);
-  const enabledPath = join(NGINX_SITES_ENABLED, fileName);
-
-  try {
-    if (isDirWritable(NGINX_SITES_ENABLED)) {
-      rmSync(enabledPath, { force: true });
-    } else {
-      await runPrivileged('rm', ['-f', enabledPath], { timeout: 10000 });
-    }
-
-    if (isDirWritable(NGINX_SITES_AVAILABLE)) {
-      rmSync(availablePath, { force: true });
-    } else {
-      await runPrivileged('rm', ['-f', availablePath], { timeout: 10000 });
-    }
-
-    const testRes = await runPrivileged('nginx', ['-t'], { timeout: 15000 });
-    if (testRes.ok) {
-      const reloadRes = await runPrivileged('systemctl', ['reload', 'nginx'], { timeout: 15000 });
-      if (!reloadRes.ok) {
-        await runPrivileged('nginx', ['-s', 'reload'], { timeout: 15000 });
-      }
-    }
-    return { removed: true };
-  } catch (err) {
-    return { removed: false, warning: err.message };
-  }
+  if (!safeDomain) return { removed: false };
+  return removeAndReloadNginxSite(getNginxFileName(safeDomain));
 }
 
 /**
  * Install or renew a Let's Encrypt SSL certificate using Certbot's Nginx plugin.
  */
-export async function installCertbotSsl({ domain, port, appName, email, redirect = true, forceRenew = false, isS3Proxy = false }) {
+export async function installCertbotSsl({
+  domain,
+  port,
+  upstreamPorts = [],
+  upstreamTargets = [],
+  appName,
+  email,
+  redirect = true,
+  forceRenew = false,
+  isS3Proxy = false,
+}) {
   const safeDomain = sanitizeDomain(domain);
-  const safePort = sanitizePort(port);
+  const targets = normalizeUpstreamTargets({ port, upstreamPorts, upstreamTargets });
   const safeEmail = sanitizeEmail(email || process.env.CERTBOT_EMAIL);
 
   if (!safeDomain) throw new Error('Invalid domain name.');
-  if (!safePort) throw new Error('Invalid application port.');
+  if (targets.length === 0) throw new Error('Invalid application port or upstream target.');
   if (!safeEmail) {
     throw new Error('A valid email address is required for Let\'s Encrypt SSL registration.');
   }
@@ -486,7 +594,14 @@ export async function installCertbotSsl({ domain, port, appName, email, redirect
     throw new Error('Nginx is not installed on this server. Install Nginx before issuing certificates with Certbot.');
   }
 
-  const syncRes = await syncDomainNginxConfig({ domain: safeDomain, port: safePort, appName, isS3Proxy });
+  const syncRes = await syncDomainNginxConfig({
+    domain: safeDomain,
+    port,
+    upstreamPorts,
+    upstreamTargets: targets,
+    appName,
+    isS3Proxy,
+  });
   if (!syncRes.configured) {
     throw new Error(syncRes.warning || 'Nginx configuration could not be activated on this host.');
   }
@@ -608,7 +723,7 @@ server {
         proxy_cache_bypass $http_upgrade;
         proxy_read_timeout 300s;
         proxy_connect_timeout 60s;
-        client_max_body_size 1m;
+        client_max_body_size 64m;
     }
 }
 `;

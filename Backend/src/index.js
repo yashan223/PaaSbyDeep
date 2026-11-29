@@ -8,6 +8,10 @@ import { initServerLogger } from './services/serverLogger.js';
 import { initDb, closeDb, formatDbError } from './db/database.js';
 import { initWebSocket, closeWebSocket } from './services/ws.js';
 import { startHealthMonitor, stopHealthMonitor } from './services/healthMonitor.js';
+import { startCronScheduler, stopCronScheduler } from './services/cronScheduler.js';
+import { startBackupScheduler, stopBackupScheduler } from './services/backupScheduler.js';
+import { recoverQueueOnStartup } from './services/deploymentQueue.js';
+import { probeAllWorkerNodes } from './services/nodeClient.js';
 
 initServerLogger();
 import authRoutes from './routes/auth.js';
@@ -21,6 +25,7 @@ import settingsRoutes from './routes/settings.js';
 import usersRoutes from './routes/users.js';
 import servicesRoutes from './routes/services.js';
 import auditRoutes from './routes/audit.js';
+import nodesRoutes from './routes/nodes.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -37,10 +42,13 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Object-Key'],
 }));
 
 app.use((req, res, next) => {
+  if (req.path.endsWith('/objects/upload')) {
+    return next();
+  }
   if (req.path.startsWith('/api/webhook')) {
     express.json({
       limit: '512kb',
@@ -84,6 +92,7 @@ app.use('/api/domains', domainsRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/services', servicesRoutes);
 app.use('/api/audit', auditRoutes);
+app.use('/api/nodes', nodesRoutes);
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
@@ -115,11 +124,19 @@ async function bootstrap() {
   });
 
   initWebSocket(server);
+  await recoverQueueOnStartup().catch((err) => console.warn('[Queue] Startup recovery warning:', err.message));
   startHealthMonitor();
+  startCronScheduler();
+  startBackupScheduler();
+  void probeAllWorkerNodes();
+  const nodeProbeTimer = setInterval(() => void probeAllWorkerNodes(), 45000);
 
   function shutdown(signal) {
     console.log(`[Server] Received ${signal}. Shutting down gracefully...`);
     stopHealthMonitor();
+    stopCronScheduler();
+    stopBackupScheduler();
+    clearInterval(nodeProbeTimer);
     closeWebSocket();
     server.close(async () => {
       await closeDb().catch(() => {});

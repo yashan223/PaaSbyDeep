@@ -1,4 +1,5 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
+import { basename } from 'path';
 import { getDb } from '../db/database.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { broadcast } from '../services/ws.js';
@@ -12,11 +13,23 @@ import {
   changeManagedServicePassword,
   getManagedServiceLogs,
   deleteManagedService,
-  serializeService,
   listServiceBuckets,
   createServiceBucket,
   deleteServiceBucket,
+  listBucketObjects,
+  uploadBucketObject,
+  downloadBucketObject,
+  deleteBucketObject,
+  presignBucketObject,
+  serializeService,
 } from '../services/serviceManager.js';
+import {
+  runServiceBackup,
+  getBackupArchiveBuffer,
+  restoreServiceBackup,
+  deleteBackupRecord,
+  saveBackupSchedule,
+} from '../services/backupManager.js';
 import { ensureContainerOnSharedNetwork } from '../services/docker.js';
 import { getServerPublicIps } from '../services/domainManager.js';
 
@@ -277,6 +290,236 @@ router.post('/:id/password', requireRole('admin', 'operator'), async (req, res) 
     });
   } catch (err) {
     return res.status(400).json({ error: err.message || 'Failed to change service password.' });
+  }
+});
+
+// ---- MinIO S3 Object Browser & Presigned URLs ----
+router.get('/:id/buckets/:bucketName/objects', async (req, res) => {
+  const serviceId = parseId(req.params.id);
+  if (!serviceId) return res.status(400).json({ error: 'Invalid service ID.' });
+
+  try {
+    const listing = await listBucketObjects(serviceId, req.params.bucketName, String(req.query?.prefix || ''));
+    return res.json(listing);
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'Failed to list bucket objects.' });
+  }
+});
+
+router.post(
+  '/:id/buckets/:bucketName/objects/upload',
+  requireRole('admin', 'operator'),
+  express.raw({ type: '*/*', limit: '50mb' }),
+  async (req, res) => {
+    const serviceId = parseId(req.params.id);
+    if (!serviceId) return res.status(400).json({ error: 'Invalid service ID.' });
+
+    try {
+      let key = '';
+      let buffer = null;
+      let contentType = 'application/octet-stream';
+
+      if (Buffer.isBuffer(req.body) && req.headers['x-object-key']) {
+        key = decodeURIComponent(String(req.headers['x-object-key']));
+        buffer = req.body;
+        contentType = String(req.headers['content-type'] || 'application/octet-stream');
+      } else if (Buffer.isBuffer(req.body)) {
+        const parsed = JSON.parse(req.body.toString('utf8'));
+        key = parsed.key || '';
+        buffer = Buffer.from(String(parsed.contentBase64 || ''), 'base64');
+        contentType = parsed.contentType || 'application/octet-stream';
+      } else if (req.body && typeof req.body === 'object') {
+        key = req.body.key || '';
+        buffer = Buffer.from(String(req.body.contentBase64 || ''), 'base64');
+        contentType = req.body.contentType || 'application/octet-stream';
+      }
+
+      if (!key || !buffer) {
+        return res.status(400).json({ error: 'Object key and binary payload are required.' });
+      }
+
+      const uploaded = await uploadBucketObject(serviceId, req.params.bucketName, { key, buffer, contentType });
+      void recordAudit({
+        req,
+        action: 'storage.object_upload',
+        targetType: 'service',
+        targetId: serviceId,
+        targetName: `${req.params.bucketName}/${uploaded.key}`,
+        details: { sizeBytes: buffer.length },
+      });
+      return res.status(201).json({ ...uploaded, sizeBytes: buffer.length });
+    } catch (err) {
+      return res.status(400).json({ error: err.message || 'Failed to upload object.' });
+    }
+  }
+);
+
+router.get('/:id/buckets/:bucketName/objects/download', async (req, res) => {
+  const serviceId = parseId(req.params.id);
+  if (!serviceId) return res.status(400).json({ error: 'Invalid service ID.' });
+  const key = String(req.query?.key || '');
+  if (!key) return res.status(400).json({ error: 'Object key is required.' });
+
+  try {
+    const obj = await downloadBucketObject(serviceId, req.params.bucketName, key);
+    const filename = basename(key).replace(/["\r\n]/g, '') || 'download';
+    res.setHeader('Content-Type', obj.contentType || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(obj.buffer);
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'Failed to download object.' });
+  }
+});
+
+router.post('/:id/buckets/:bucketName/objects/presign', async (req, res) => {
+  const serviceId = parseId(req.params.id);
+  if (!serviceId) return res.status(400).json({ error: 'Invalid service ID.' });
+  const key = String(req.body?.key || '');
+  if (!key) return res.status(400).json({ error: 'Object key is required.' });
+
+  try {
+    const result = await presignBucketObject(serviceId, req.params.bucketName, {
+      key,
+      expiresInSeconds: req.body?.expiresInSeconds || 3600,
+      method: req.body?.method === 'PUT' ? 'PUT' : 'GET',
+    });
+    return res.json(result);
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'Failed to generate presigned URL.' });
+  }
+});
+
+router.delete('/:id/buckets/:bucketName/objects', requireRole('admin', 'operator'), async (req, res) => {
+  const serviceId = parseId(req.params.id);
+  if (!serviceId) return res.status(400).json({ error: 'Invalid service ID.' });
+  const key = String(req.query?.key || req.body?.key || '');
+  if (!key) return res.status(400).json({ error: 'Object key is required.' });
+
+  try {
+    await deleteBucketObject(serviceId, req.params.bucketName, key);
+    void recordAudit({
+      req,
+      action: 'storage.object_delete',
+      targetType: 'service',
+      targetId: serviceId,
+      targetName: `${req.params.bucketName}/${key}`,
+    });
+    return res.json({ message: `Deleted object '${key}'.` });
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'Failed to delete object.' });
+  }
+});
+
+// ---- Managed Database Automated Backups & Schedules ----
+router.get('/backups/:backupId/download', async (req, res) => {
+  const backupId = parseId(req.params.backupId);
+  if (!backupId) return res.status(400).json({ error: 'Invalid backup ID.' });
+
+  try {
+    const sql = getDb();
+    const rows = await sql`SELECT * FROM service_backups WHERE id = ${backupId}`;
+    if (!rows[0]) return res.status(404).json({ error: 'Backup not found.' });
+    const buf = await getBackupArchiveBuffer(rows[0]);
+    const fileLabel = basename(rows[0].object_key || rows[0].file_path || `backup-${backupId}.gz`);
+    res.setHeader('Content-Type', 'application/gzip');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileLabel}"`);
+    return res.send(buf);
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'Failed to download backup archive.' });
+  }
+});
+
+router.delete('/backups/:backupId', requireRole('admin', 'operator'), async (req, res) => {
+  const backupId = parseId(req.params.backupId);
+  if (!backupId) return res.status(400).json({ error: 'Invalid backup ID.' });
+
+  try {
+    await deleteBackupRecord(backupId);
+    return res.json({ message: 'Backup deleted.' });
+  } catch (err) {
+    return res.status(404).json({ error: err.message || 'Backup not found.' });
+  }
+});
+
+router.get('/:id/backups', async (req, res) => {
+  const serviceId = parseId(req.params.id);
+  if (!serviceId) return res.status(400).json({ error: 'Invalid service ID.' });
+
+  try {
+    const sql = getDb();
+    const [backups, scheduleRows] = await Promise.all([
+      sql`SELECT * FROM service_backups WHERE service_id = ${serviceId} ORDER BY id DESC LIMIT 50`,
+      sql`SELECT * FROM backup_schedules WHERE service_id = ${serviceId} LIMIT 1`,
+    ]);
+    return res.json({ backups, schedule: scheduleRows[0] || null });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to load service backups.' });
+  }
+});
+
+router.post('/:id/backups', requireRole('admin', 'operator'), async (req, res) => {
+  const serviceId = parseId(req.params.id);
+  if (!serviceId) return res.status(400).json({ error: 'Invalid service ID.' });
+
+  try {
+    const backup = await runServiceBackup(serviceId, {
+      storageTarget: req.body?.storageTarget ?? req.body?.storage_target ?? 'local',
+      minioServiceId: req.body?.minioServiceId ?? req.body?.minio_service_id,
+      bucketName: req.body?.bucketName ?? req.body?.bucket_name,
+      triggeredBy: 'manual',
+    });
+    void recordAudit({
+      req,
+      action: 'service.backup_create',
+      targetType: 'service',
+      targetId: serviceId,
+      targetName: backup.service_name,
+      details: { storageTarget: backup.storage_target, sizeBytes: Number(backup.size_bytes || 0) },
+    });
+    return res.status(201).json(backup);
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'Database backup failed.' });
+  }
+});
+
+router.post('/:id/backups/:backupId/restore', requireRole('admin', 'operator'), async (req, res) => {
+  const serviceId = parseId(req.params.id);
+  const backupId = parseId(req.params.backupId);
+  if (!serviceId || !backupId) return res.status(400).json({ error: 'Invalid service or backup ID.' });
+
+  try {
+    const result = await restoreServiceBackup(serviceId, backupId);
+    void recordAudit({
+      req,
+      action: 'service.backup_restore',
+      targetType: 'service',
+      targetId: serviceId,
+      targetName: result.serviceName,
+      details: { backupId },
+    });
+    return res.json({ message: `Database '${result.serviceName}' restored from backup #${backupId}.`, ...result });
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'Failed to restore backup.' });
+  }
+});
+
+router.put('/:id/backup-schedule', requireRole('admin', 'operator'), async (req, res) => {
+  const serviceId = parseId(req.params.id);
+  if (!serviceId) return res.status(400).json({ error: 'Invalid service ID.' });
+
+  try {
+    const schedule = await saveBackupSchedule(serviceId, req.body || {});
+    void recordAudit({
+      req,
+      action: 'service.backup_schedule',
+      targetType: 'service',
+      targetId: serviceId,
+      targetName: String(serviceId),
+      details: { enabled: schedule.enabled, cron: schedule.cron_expr, storageTarget: schedule.storage_target },
+    });
+    return res.json(schedule);
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'Failed to save backup schedule.' });
   }
 });
 

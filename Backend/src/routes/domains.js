@@ -69,14 +69,32 @@ async function fetchDomainById(sql, domainId) {
         END,
         a.port
       ) AS app_port,
+      a.replica_containers,
+      cn.public_ip AS app_node_ip,
       COALESCE(a.status, s.status) AS app_status,
       s.service_type
     FROM domains d
     LEFT JOIN applications a ON a.id = d.app_id
+    LEFT JOIN cluster_nodes cn ON cn.id = a.target_node_id
     LEFT JOIN managed_services s ON s.id = d.service_id
     WHERE d.id = ${domainId}
   `;
   return rows[0] || null;
+}
+
+function getDomainUpstreamOpts(row) {
+  if (row?.service_id) {
+    return { port: row.app_port };
+  }
+  const replicas = Array.isArray(row?.replica_containers) ? row.replica_containers : [];
+  const ports = replicas.map((r) => Number(r?.port)).filter((p) => Number.isInteger(p) && p >= 1024);
+  if (row?.app_node_ip && row?.app_port) {
+    return { upstreamTargets: [`${row.app_node_ip}:${row.app_port}`] };
+  }
+  if (ports.length > 0) {
+    return { upstreamPorts: ports };
+  }
+  return { port: row?.app_port };
 }
 
 router.get('/', async (_req, res) => {
@@ -166,8 +184,14 @@ router.post('/', requireRole('admin', 'operator'), async (req, res) => {
         return res.status(400).json({ error: `Service '${svcRows[0].name}' does not have a ${rawTarget} port configured.` });
       }
     } else {
-      const appRows = await sql`SELECT id, name, port FROM applications WHERE id = ${appId}`;
+      const appRows = await sql`
+        SELECT a.id, a.name, a.port, a.replica_containers, cn.public_ip AS app_node_ip
+        FROM applications a
+        LEFT JOIN cluster_nodes cn ON cn.id = a.target_node_id
+        WHERE a.id = ${appId}
+      `;
       if (!appRows[0]) return res.status(404).json({ error: 'Application not found.' });
+      if (!appRows[0].port) return res.status(400).json({ error: 'Custom domains require an HTTP port on this application.' });
       targetName = appRows[0].name;
       targetPort = appRows[0].port;
     }
@@ -175,9 +199,16 @@ router.post('/', requireRole('admin', 'operator'), async (req, res) => {
     let nginxConfigured = false;
     let nginxWarning = null;
     try {
+      let upstreamOpts = { port: targetPort };
+      if (!serviceId) {
+        const appRows = await sql`SELECT replica_containers, target_node_id FROM applications WHERE id = ${appId}`;
+        const reps = Array.isArray(appRows[0]?.replica_containers) ? appRows[0].replica_containers : [];
+        const repPorts = reps.map((r) => Number(r?.port)).filter((p) => Number.isInteger(p) && p >= 1024);
+        if (repPorts.length > 0 && !appRows[0]?.target_node_id) upstreamOpts = { upstreamPorts: repPorts };
+      }
       const syncResult = await syncDomainNginxConfig({
         domain: safeDomain,
-        port: targetPort,
+        ...upstreamOpts,
         appName: targetName,
         isS3Proxy,
       });
@@ -238,7 +269,7 @@ router.get('/:id/nginx-config', async (req, res) => {
 
     const config = generateNginxConfig({
       domain: row.domain,
-      port: row.app_port,
+      ...getDomainUpstreamOpts(row),
       appName: row.app_name,
       forceHttpsBlock: false,
       isS3Proxy: Boolean(row.service_id),
@@ -269,7 +300,7 @@ router.post('/:id/nginx-sync', requireRole('admin', 'operator'), async (req, res
 
     const syncRes = await syncDomainNginxConfig({
       domain: row.domain,
-      port: row.app_port,
+      ...getDomainUpstreamOpts(row),
       appName: row.app_name,
       isS3Proxy: Boolean(row.service_id),
     });
@@ -331,7 +362,7 @@ router.post('/:id/ssl', requireRole('admin', 'operator'), async (req, res) => {
     try {
       const result = await installCertbotSsl({
         domain: row.domain,
-        port: row.app_port,
+        ...getDomainUpstreamOpts(row),
         appName: row.app_name,
         email: safeEmail,
         redirect,

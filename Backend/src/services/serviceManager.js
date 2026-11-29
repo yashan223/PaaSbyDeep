@@ -17,6 +17,11 @@ import {
   listMinioBuckets,
   createMinioBucket,
   deleteMinioBucket,
+  listMinioObjects,
+  putMinioObject,
+  getMinioObject,
+  deleteMinioObject,
+  generateMinioPresignedUrl,
 } from './minioS3.js';
 
 export const SERVICE_TEMPLATES = {
@@ -141,7 +146,7 @@ function getContainerName(service) {
   return `paasbydeeep-svc-${sanitizeName(service.name)}`;
 }
 
-async function findServiceContainer(service) {
+export async function findServiceContainer(service) {
   const cname = getContainerName(service);
   if (service.container_id) {
     try {
@@ -935,4 +940,103 @@ export async function deleteServiceBucket(serviceId, bucketName) {
 
   await sql`DELETE FROM storage_buckets WHERE service_id = ${serviceId} AND name = ${safeName}`;
   return { bucketName: safeName, service };
+}
+
+async function getMinioRuntimeContext(serviceId) {
+  const sql = getDb();
+  const rows = await sql`SELECT * FROM managed_services WHERE id = ${serviceId}`;
+  if (!rows[0]) throw new Error('Managed service not found.');
+  const service = rows[0];
+  if (service.service_type !== 'minio') {
+    throw new Error('Object browser is only available for MinIO services.');
+  }
+  const found = await findServiceContainer(service);
+  if (!found?.info?.State?.Running) {
+    throw new Error('Start the MinIO container first to browse or manage objects.');
+  }
+
+  const domainRows = await sql`
+    SELECT domain, ssl_enabled FROM domains
+    WHERE service_id = ${serviceId} AND service_target = 's3'
+    ORDER BY ssl_enabled DESC, id ASC LIMIT 1
+  `.catch(() => []);
+  const ips = await getServerPublicIps().catch(() => ({ publicIpv4: null, localIpv4: 'localhost' }));
+  const publicHost = ips.publicIpv4 || ips.localIpv4 || 'localhost';
+
+  let externalEndpoint = `http://${service.public_access ? publicHost : '127.0.0.1'}:${service.port}`;
+  if (domainRows[0]?.domain) {
+    externalEndpoint = `${domainRows[0].ssl_enabled ? 'https' : 'http'}://${domainRows[0].domain}`;
+  }
+
+  return {
+    service,
+    internalEndpoint: `http://127.0.0.1:${service.port}`,
+    externalEndpoint,
+    accessKey: service.username || 'paasadmin',
+    secretKey: decryptSecret(service.password) || '',
+  };
+}
+
+export async function listBucketObjects(serviceId, bucketName, prefix = '') {
+  const ctx = await getMinioRuntimeContext(serviceId);
+  return listMinioObjects({
+    endpoint: ctx.internalEndpoint,
+    accessKey: ctx.accessKey,
+    secretKey: ctx.secretKey,
+    bucketName,
+    prefix,
+  });
+}
+
+export async function uploadBucketObject(serviceId, bucketName, { key, buffer, contentType }) {
+  const ctx = await getMinioRuntimeContext(serviceId);
+  return putMinioObject({
+    endpoint: ctx.internalEndpoint,
+    accessKey: ctx.accessKey,
+    secretKey: ctx.secretKey,
+    bucketName,
+    key,
+    body: buffer,
+    contentType,
+  });
+}
+
+export async function downloadBucketObject(serviceId, bucketName, key) {
+  const ctx = await getMinioRuntimeContext(serviceId);
+  return getMinioObject({
+    endpoint: ctx.internalEndpoint,
+    accessKey: ctx.accessKey,
+    secretKey: ctx.secretKey,
+    bucketName,
+    key,
+  });
+}
+
+export async function deleteBucketObject(serviceId, bucketName, key) {
+  const ctx = await getMinioRuntimeContext(serviceId);
+  return deleteMinioObject({
+    endpoint: ctx.internalEndpoint,
+    accessKey: ctx.accessKey,
+    secretKey: ctx.secretKey,
+    bucketName,
+    key,
+  });
+}
+
+export async function presignBucketObject(serviceId, bucketName, { key, expiresInSeconds = 3600, method = 'GET' }) {
+  const ctx = await getMinioRuntimeContext(serviceId);
+  const presigned = generateMinioPresignedUrl({
+    endpoint: ctx.externalEndpoint,
+    accessKey: ctx.accessKey,
+    secretKey: ctx.secretKey,
+    bucketName,
+    key,
+    expiresInSeconds,
+    method,
+  });
+  return {
+    ...presigned,
+    endpointUsed: ctx.externalEndpoint,
+    isPublicReachable: !ctx.externalEndpoint.includes('127.0.0.1'),
+  };
 }

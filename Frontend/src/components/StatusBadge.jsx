@@ -3,13 +3,18 @@ function StatusBadge({ status }) {
 
   const labels = {
     running: 'Running',
+    online: 'Online',
     stopped: 'Stopped',
+    offline: 'Offline',
+    draining: 'Draining',
     deploying: 'Deploying',
+    cancelled: 'Cancelled',
     error: 'Error',
     failed: 'Error',
     unknown: 'Unknown',
     building: 'Building',
     pending: 'Pending',
+    success: 'Success',
   };
 
   const label = labels[normalized] || status;

@@ -12,6 +12,16 @@ export const deleteApp = (id) => client.delete(`/apps/${id}`).then((r) => r.data
 
 export const deployApp = (id) => client.post(`/deploy/${id}/deploy`).then((r) => r.data);
 
+export const cancelDeployment = (deploymentId) =>
+  client.post(`/deploy/deployments/${deploymentId}/cancel`).then((r) => r.data);
+
+export const getDeployQueue = () => client.get('/deploy/queue').then((r) => r.data);
+
+export const runCronNow = (id) => client.post(`/deploy/${id}/run-now`).then((r) => r.data);
+
+export const scaleApp = (id, replicas) =>
+  client.post(`/apps/${id}/scale`, { replicas }).then((r) => r.data);
+
 export const restartApp = (id) => client.post(`/deploy/${id}/restart`).then((r) => r.data);
 
 export const stopApp = (id) => client.post(`/deploy/${id}/stop`).then((r) => r.data);
@@ -34,3 +44,11 @@ export const getContainerLogs = (id, tail = 300) =>
 export const getRecentLogs = () => client.get('/deploy/recent-logs').then((r) => r.data);
 
 export const getDeployments = (id) => client.get(`/deploy/${id}/deployments`).then((r) => r.data);
+
+export const getAppPreviews = (id) => client.get(`/apps/${id}/previews`).then((r) => r.data);
+
+export const createAppPreview = (id, payload) =>
+  client.post(`/apps/${id}/previews`, payload).then((r) => r.data);
+
+export const deleteAppPreview = (id, previewId) =>
+  client.delete(`/apps/${id}/previews/${previewId}`).then((r) => r.data);

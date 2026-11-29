@@ -41,6 +41,9 @@ function Settings() {
     certbotEmail: '',
     defaultMemoryMb: '512',
     maxDeploymentsRetain: '20',
+    queueConcurrency: '2',
+    autoRollbackDefault: true,
+    previewDomainBase: '',
   });
   const [dashboardDomain, setDashboardDomain] = useState('');
   const [dashboardSslEnabled, setDashboardSslEnabled] = useState(false);
@@ -84,6 +87,9 @@ function Settings() {
           certbotEmail: s.certbot_email || '',
           defaultMemoryMb: String(s.default_memory_mb || 512),
           maxDeploymentsRetain: String(s.max_deployments_retain || 20),
+          queueConcurrency: String(s.queue_concurrency || 2),
+          autoRollbackDefault: s.auto_rollback_default !== false,
+          previewDomainBase: s.preview_domain_base || '',
         });
         setNotifForm({
           webhookUrl: s.notification_webhook_url || '',
@@ -125,6 +131,9 @@ function Settings() {
         certbot_email: generalForm.certbotEmail.trim(),
         default_memory_mb: Number(generalForm.defaultMemoryMb),
         max_deployments_retain: Number(generalForm.maxDeploymentsRetain),
+        queue_concurrency: Number(generalForm.queueConcurrency),
+        auto_rollback_default: Boolean(generalForm.autoRollbackDefault),
+        preview_domain_base: generalForm.previewDomainBase.trim(),
       });
       setNotice(res.message || 'Dashboard settings saved.');
       window.dispatchEvent(new CustomEvent('platform-settings-changed', { detail: res.settings }));
@@ -409,7 +418,41 @@ function Settings() {
                   onChange={(e) => setGeneralForm((f) => ({ ...f, maxDeploymentsRetain: e.target.value }))}
                 />
               </div>
+
+              <div className="form-group">
+                <label className="form-label" htmlFor="queueConcurrency">Build Concurrency</label>
+                <input
+                  id="queueConcurrency"
+                  type="number"
+                  className="form-input"
+                  min={1}
+                  max={6}
+                  value={generalForm.queueConcurrency}
+                  onChange={(e) => setGeneralForm((f) => ({ ...f, queueConcurrency: e.target.value }))}
+                />
+              </div>
             </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="previewDomainBase">Default PR Preview Base Domain</label>
+              <input
+                id="previewDomainBase"
+                type="text"
+                className="form-input"
+                value={generalForm.previewDomainBase}
+                onChange={(e) => setGeneralForm((f) => ({ ...f, previewDomainBase: e.target.value }))}
+                placeholder="preview.yourdomain.com"
+              />
+            </div>
+
+            <label className="ssl-checkbox-label" style={{ marginBottom: '14px' }}>
+              <input
+                type="checkbox"
+                checked={Boolean(generalForm.autoRollbackDefault)}
+                onChange={(e) => setGeneralForm((f) => ({ ...f, autoRollbackDefault: e.target.checked }))}
+              />
+              <span>Enable health-check auto-rollback by default</span>
+            </label>
 
             <button type="submit" className="btn btn-primary" disabled={!isAdmin || busy === 'general'}>
               {busy === 'general' ? 'Saving…' : 'Save Runtime Settings'}
@@ -589,7 +632,7 @@ function Settings() {
               <div className="detail-row">
                 <span className="detail-key">Deploy Queue</span>
                 <span className="detail-val">
-                  {runtime.queue?.isProcessing ? 'Processing' : 'Idle'} ({runtime.queue?.queueLength || 0} pending)
+                  {runtime.queue?.activeCount ? `${runtime.queue.activeCount} active` : 'Idle'} ({runtime.queue?.queueLength || 0} pending)
                 </span>
               </div>
               <div className="detail-row">

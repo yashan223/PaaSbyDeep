@@ -2,12 +2,13 @@ import { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Database, Plus, Play, RotateCcw, Square, Trash2, Terminal, Link2, Copy, Check, Eye, EyeOff, X, RefreshCw,
-  HardDrive, ExternalLink, Lock, Globe, KeyRound,
+  HardDrive, ExternalLink, Lock, Globe, KeyRound, Archive,
 } from 'lucide-react';
 import StatusBadge from '../components/StatusBadge';
 import LogViewer from '../components/LogViewer';
 import CreateDatabaseModal from '../components/CreateDatabaseModal';
 import StorageBucketsModal from '../components/StorageBucketsModal';
+import ServiceBackupsModal from '../components/ServiceBackupsModal';
 import useApps from '../hooks/useApps';
 import { useAuth } from '../context/AuthContext';
 import { useWebSocket } from '../context/WebSocketContext';
@@ -41,6 +42,7 @@ function Services() {
   const [attachBusy, setAttachBusy] = useState(false);
 
   const [bucketsTarget, setBucketsTarget] = useState(null);
+  const [backupsTarget, setBackupsTarget] = useState(null);
 
   const [passwordTarget, setPasswordTarget] = useState(null);
   const [nextPassword, setNextPassword] = useState('');
@@ -315,9 +317,9 @@ function Services() {
                   <div className="service-conn-box">
                     <div className="code-block-header">
                       <span className="form-hint">
-                        Backend App Connection (Container-Only · {svc.suggested_env_key})
+                        Internal Connection ({svc.suggested_env_key})
                       </span>
-                      <div style={{ display: 'flex', gap: '4px' }}>
+                      <div style={{ display: 'flex', gap: '4px', alignItems: 'center', flexShrink: 0 }}>
                         {canManage && (
                           <button
                             type="button"
@@ -364,7 +366,7 @@ function Services() {
                           ? (isMinio ? 'Public IP Access (HTTP)' : 'Public External URL (Raw TCP)')
                           : (isMinio ? 'Browser / SSH Access' : 'Private Access & SSH Tunnel')}
                       </span>
-                      <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                      <div style={{ display: 'flex', gap: '4px', alignItems: 'center', flexShrink: 0 }}>
                         {isMinio && canManage && (
                           <Link
                             to="/domains"
@@ -437,8 +439,8 @@ function Services() {
                   {isMinio && (
                     <div className="service-conn-box">
                       <div className="code-block-header">
-                        <span className="form-hint">S3 Credentials &amp; Web Console</span>
-                        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                        <span className="form-hint">S3 Credentials</span>
+                        <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexShrink: 0 }}>
                           {svc.public_access && svc.console_url ? (
                             <a
                               href={svc.console_url}
@@ -532,6 +534,11 @@ function Services() {
                         {isMinio && (
                           <button className="btn btn-sm btn-secondary" onClick={() => setBucketsTarget(svc)}>
                             <HardDrive size={13} /> Buckets
+                          </button>
+                        )}
+                        {['postgres', 'mysql', 'mongodb', 'redis'].includes(svc.service_type) && (
+                          <button className="btn btn-sm btn-secondary" onClick={() => setBackupsTarget(svc)}>
+                            <Archive size={13} /> Backups
                           </button>
                         )}
                         <button className="btn btn-sm btn-secondary" onClick={() => openAttach(svc)} disabled={apps.length === 0}>
@@ -706,6 +713,13 @@ function Services() {
         service={bucketsTarget}
         canManage={canManage}
         onClose={() => setBucketsTarget(null)}
+      />
+      <ServiceBackupsModal
+        isOpen={Boolean(backupsTarget)}
+        service={backupsTarget}
+        allServices={services}
+        canManage={canManage}
+        onClose={() => setBackupsTarget(null)}
       />
 
       {passwordTarget && (

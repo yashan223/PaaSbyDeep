@@ -307,7 +307,9 @@ router.get('/backup', requireRole('admin'), async (req, res) => {
       getPlatformSettings(),
       sql`
         SELECT name, repo_url, branch, dockerfile_path, port, env_vars, project_type,
-               memory_limit_mb, cpu_limit, health_check_path, volumes
+               memory_limit_mb, cpu_limit, health_check_path, volumes,
+               app_type, root_directory, pre_start_command, start_command, cron_schedule,
+               compose_path, replicas, auto_rollback, preview_enabled, preview_domain_base
         FROM applications ORDER BY id ASC
       `,
       sql`
@@ -334,6 +336,9 @@ router.get('/backup', requireRole('admin'), async (req, res) => {
         certbot_email: settings.certbot_email,
         default_memory_mb: settings.default_memory_mb,
         max_deployments_retain: settings.max_deployments_retain,
+        queue_concurrency: settings.queue_concurrency,
+        auto_rollback_default: settings.auto_rollback_default,
+        preview_domain_base: settings.preview_domain_base,
         notification_events: settings.notification_events,
       },
       applications: apps,
@@ -364,9 +369,10 @@ router.post('/backup/restore', requireRole('admin'), async (req, res) => {
       for (const appItem of manifest.applications.slice(0, 100)) {
         const safeName = sanitizeName(String(appItem?.name || ''));
         const safeRepo = sanitizeRepoUrl(String(appItem?.repo_url || ''));
-        const safePort = sanitizePort(appItem?.port);
+        const appType = ['web', 'worker', 'cron', 'compose'].includes(appItem?.app_type) ? appItem.app_type : 'web';
+        const safePort = appItem?.port ? sanitizePort(appItem.port) : null;
         const safeDf = sanitizeDockerfilePath(String(appItem?.dockerfile_path || 'Dockerfile')) || 'Dockerfile';
-        if (!safeName || !safeRepo || !safePort) {
+        if (!safeName || !safeRepo || (appType === 'web' && !safePort)) {
           skippedApps += 1;
           continue;
         }
@@ -380,7 +386,9 @@ router.post('/backup/restore', requireRole('admin'), async (req, res) => {
         await sql`
           INSERT INTO applications (
             name, repo_url, branch, dockerfile_path, port, env_vars, project_type,
-            memory_limit_mb, cpu_limit, health_check_path, volumes, status
+            memory_limit_mb, cpu_limit, health_check_path, volumes,
+            app_type, root_directory, pre_start_command, start_command, cron_schedule,
+            compose_path, replicas, auto_rollback, preview_enabled, preview_domain_base, status
           )
           VALUES (
             ${safeName}, ${safeRepo},
@@ -392,6 +400,16 @@ router.post('/backup/restore', requireRole('admin'), async (req, res) => {
             ${appItem.cpu_limit ?? null},
             ${String(appItem.health_check_path || '').slice(0, 120)},
             ${JSON.stringify(volsArr)}::jsonb,
+            ${appType},
+            ${String(appItem.root_directory || '').slice(0, 180)},
+            ${String(appItem.pre_start_command || '').slice(0, 500)},
+            ${String(appItem.start_command || '').slice(0, 500)},
+            ${String(appItem.cron_schedule || '').slice(0, 100)},
+            ${String(appItem.compose_path || '').slice(0, 180)},
+            ${Math.max(1, Math.min(10, Number(appItem.replicas) || 1))},
+            ${appItem.auto_rollback !== false},
+            ${Boolean(appItem.preview_enabled)},
+            ${String(appItem.preview_domain_base || '').slice(0, 253)},
             'stopped'
           )
         `;

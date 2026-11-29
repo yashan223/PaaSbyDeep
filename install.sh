@@ -291,7 +291,7 @@ run_uninstall() {
           import { initDb, getDb, closeDb } from './src/db/database.js';
           await initDb();
           const sql = getDb();
-          await sql\`DROP TABLE IF EXISTS audit_logs, storage_buckets, managed_services, domains, deployments, github_connections, applications, platform_settings, users CASCADE\`;
+          await sql\`DROP TABLE IF EXISTS service_backups, backup_schedules, preview_environments, audit_logs, storage_buckets, managed_services, domains, deployments, github_connections, applications, cluster_nodes, platform_settings, users CASCADE\`;
           await closeDb();
         "
       ) && log_ok "Dropped PaaSbyDeep tables from external database." || log_warn "Could not drop external tables automatically."
@@ -496,6 +496,10 @@ if ! command -v docker >/dev/null 2>&1; then
   fi
 fi
 systemctl enable --now docker
+if ! docker compose version >/dev/null 2>&1; then
+  log_info "Installing Docker Compose v2 plugin..."
+  apt-get install -y docker-compose-plugin >/dev/null 2>&1 || true
+fi
 docker network inspect paasbydeeep-net >/dev/null 2>&1 || docker network create --driver bridge paasbydeeep-net >/dev/null
 log_ok "Docker Engine and network 'paasbydeeep-net' ready."
 
@@ -747,7 +751,7 @@ server {
         proxy_cache_bypass \$http_upgrade;
         proxy_read_timeout 300s;
         proxy_connect_timeout 60s;
-        client_max_body_size 10m;
+        client_max_body_size 64m;
     }
 
     access_log /var/log/nginx/paasbydeeep.access.log;

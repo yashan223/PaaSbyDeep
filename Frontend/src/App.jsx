@@ -15,6 +15,7 @@ import Domains from './pages/Domains';
 import Services from './pages/Services';
 import AuditLogs from './pages/AuditLogs';
 import Users from './pages/Users';
+import Nodes from './pages/Nodes';
 import Settings from './pages/Settings';
 
 function ProtectedRoute({ children }) {
@@ -42,6 +43,7 @@ function AppRoutes() {
         <Route path="domains" element={<Domains />} />
         <Route path="databases" element={<Services />} />
         <Route path="services" element={<Services />} />
+        <Route path="nodes" element={<Nodes />} />
         <Route path="logs" element={<LiveLogs />} />
         <Route path="github" element={<GitHubConnect />} />
         <Route path="users" element={<Users />} />

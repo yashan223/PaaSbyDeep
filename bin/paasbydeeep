@@ -98,6 +98,8 @@ Commands:
   stop                   Stop paasbydeeep-backend via PM2
   restart                Restart paasbydeeep-backend via PM2
   reset-admin            Reset or create an administrator account in the database
+  worker [--port 4001] --token <tok>
+                         Start this VPS as a managed cluster worker node via PM2
   doctor                 Check Node, Docker, Nginx, ports 80/443, and DB connectivity
   uninstall [--yes] [--purge-deps]
                          Remove PaaSbyDeep (single confirmation; skip with --yes)
@@ -317,6 +319,8 @@ cmd_doctor() {
   echo "PM2     : $(pm2 -v 2>/dev/null || echo 'MISSING')"
   echo -n "Docker  : "
   if docker info >/dev/null 2>&1; then echo "OK"; else echo "FAILED"; fi
+  echo -n "Compose : "
+  if docker compose version >/dev/null 2>&1; then docker compose version --short 2>/dev/null || echo "OK"; else echo "MISSING (apt install docker-compose-plugin)"; fi
 
   if command -v docker >/dev/null 2>&1 && docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx paasbydeeep-db; then
     echo "Dash DB : $(docker inspect --format '{{.State.Status}}' paasbydeeep-db 2>/dev/null || echo unknown) (Docker: paasbydeeep-db)"
@@ -413,6 +417,32 @@ cmd_reset_admin() {
   log_ok "Admin account '${username}' updated (previous sessions revoked)."
 }
 
+cmd_worker() {
+  require_root "worker"
+  local wport="4001" wtoken=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --port)  wport="${2:-4001}"; shift 2 ;;
+      --token) wtoken="${2:-}"; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  if [[ -z "$wtoken" || ${#wtoken} -lt 16 ]]; then
+    log_error "Provide a worker token (16+ chars): sudo paasbydeeep worker --port 4001 --token <TOKEN>"
+    exit 1
+  fi
+  local install_dir
+  if ! install_dir="$(resolve_install_dir)"; then
+    log_error "Could not locate PaaSbyDeep installation directory."
+    exit 1
+  fi
+  mkdir -p /var/log/paasbydeeep
+  pm2 delete paasbydeeep-worker >/dev/null 2>&1 || true
+  WORKER_PORT="$wport" WORKER_TOKEN="$wtoken" pm2 start "${install_dir}/Backend/src/worker/agentServer.js" --name paasbydeeep-worker --cwd "${install_dir}/Backend"
+  pm2 save >/dev/null 2>&1 || true
+  log_ok "Worker agent started on port ${wport} under PM2 ('paasbydeeep-worker')."
+}
+
 cmd_uninstall() {
   require_root "uninstall"
   local install_dir
@@ -435,6 +465,7 @@ case "$SUBCMD" in
   restart)        cmd_pm2_action restart ;;
   doctor|check)   cmd_doctor ;;
   reset-admin)    cmd_reset_admin ;;
+  worker)         cmd_worker "$@" ;;
   uninstall)      cmd_uninstall "$@" ;;
   version|-v|--version) cmd_version ;;
   help|-h|--help) cmd_help ;;

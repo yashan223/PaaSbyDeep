@@ -11,6 +11,7 @@ const pageTitles = {
   '/domains': 'Domains & SSL',
   '/databases': 'Databases & Services',
   '/services': 'Databases & Services',
+  '/nodes': 'Cluster Nodes',
   '/logs': 'Live Logs',
   '/github': 'GitHub Integration',
   '/users': 'User Management',

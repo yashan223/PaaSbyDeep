@@ -107,7 +107,12 @@ function AppList() {
 
                 <div className="app-card-meta">
                   <span>Branch: <strong>{app.branch || 'main'}</strong></span>
-                  <span>Port: <strong>{app.port || '—'}</strong></span>
+                  {app.app_type && app.app_type !== 'web' && (
+                    <span className="project-type-pill">{app.app_type}</span>
+                  )}
+                  {app.port && <span>Port: <strong>{app.port}</strong></span>}
+                  {Number(app.replicas) > 1 && <span>Replicas: <strong>×{app.replicas}</strong></span>}
+                  {app.target_node_name && <span>Node: <strong>{app.target_node_name}</strong></span>}
                   {app.project_type && app.project_type !== 'auto' && (
                     <span className="project-type-pill">{app.project_type}</span>
                   )}

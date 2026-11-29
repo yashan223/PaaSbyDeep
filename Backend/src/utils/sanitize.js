@@ -19,15 +19,15 @@ export function sanitizePort(port) {
 }
 
 /**
- * Sanitize a repository URL: only allow https://github.com/ or https://gitlab.com/ URLs.
+ * Sanitize a repository URL: allow https://github.com/, https://gitlab.com/, or https://bitbucket.org/ URLs.
  * Returns the URL string, or null if invalid.
  */
 export function sanitizeRepoUrl(url) {
   if (!url || typeof url !== 'string') return null;
   try {
-    const parsed = new URL(url);
+    const parsed = new URL(url.trim());
     if (parsed.protocol !== 'https:') return null;
-    if (parsed.hostname !== 'github.com' && parsed.hostname !== 'gitlab.com') return null;
+    if (!['github.com', 'gitlab.com', 'bitbucket.org'].includes(parsed.hostname)) return null;
     const clean = `https://${parsed.hostname}${parsed.pathname}`;
     return clean;
   } catch {
@@ -36,19 +36,59 @@ export function sanitizeRepoUrl(url) {
 }
 
 /**
- * Sanitize a Dockerfile path: strip path traversal, only allow relative paths.
- * Returns the sanitized path, or null if path traversal was detected.
+ * Sanitize a Dockerfile or Compose relative file path: strip traversal and absolute prefixes.
  */
 export function sanitizeDockerfilePath(filePath) {
   if (!filePath || typeof filePath !== 'string') return null;
 
-  const normalized = filePath.replace(/\\/g, '/');
-  if (normalized.includes('..')) return null;
+  const normalized = filePath.replace(/\\/g, '/').trim();
+  if (normalized.includes('..') || normalized.includes('\0')) return null;
   if (normalized.startsWith('/')) return null;
   const cleaned = normalized.replace(/^\.\//, '');
   const safe = cleaned.replace(/[^a-zA-Z0-9._\-\/]/g, '');
 
   return safe.length > 0 ? safe : null;
+}
+
+/**
+ * Sanitize a monorepo subdirectory path (empty or '.' normalizes to '').
+ * Returns null when traversal or invalid characters are supplied.
+ */
+export function sanitizeSubdirPath(rawPath) {
+  if (rawPath === undefined || rawPath === null) return '';
+  if (typeof rawPath !== 'string') return null;
+  const normalized = rawPath.replace(/\\/g, '/').trim().replace(/^\.\//, '').replace(/\/+$/, '');
+  if (!normalized || normalized === '.') return '';
+  if (normalized.includes('..') || normalized.startsWith('/') || normalized.includes('\0')) return null;
+  if (!/^[a-zA-Z0-9._\-\/]+$/.test(normalized)) return null;
+  return normalized.slice(0, 180);
+}
+
+/**
+ * Sanitize single-line pre-start or start command override. Returns null on illegal control chars.
+ */
+export function sanitizeShellHook(rawCmd) {
+  if (rawCmd === undefined || rawCmd === null) return '';
+  if (typeof rawCmd !== 'string') return null;
+  const trimmed = rawCmd.trim();
+  if (!trimmed) return '';
+  if (/[\r\n\0]/.test(trimmed) || trimmed.length > 500) return null;
+  return trimmed;
+}
+
+/**
+ * Validate a worker node agent base URL (http:// or https://, without query/fragment).
+ */
+export function sanitizeAgentUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (!parsed.hostname) return null;
+    return `${parsed.protocol}//${parsed.host}${parsed.pathname}`.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
 }
 
 /**

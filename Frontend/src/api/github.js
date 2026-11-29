@@ -21,9 +21,14 @@ export const getRepoBranches = (owner, repo) =>
 export const createGithubWebhook = (appId, publicUrl) =>
   client.post(`/github/apps/${appId}/webhook`, { publicUrl }).then((r) => r.data);
 
-export const detectGithubProject = (repoUrl, branch = 'main', dockerfilePath = 'Dockerfile') =>
+export const detectGithubProject = (repoUrl, branch = 'main', dockerfilePath = 'Dockerfile', rootDirectory = '') =>
   client
     .get('/github/detect', {
-      params: { repo_url: repoUrl, branch, dockerfile_path: dockerfilePath },
+      params: {
+        repo_url: repoUrl,
+        branch,
+        dockerfile_path: dockerfilePath,
+        ...(rootDirectory ? { root_directory: rootDirectory } : {}),
+      },
     })
     .then((r) => r.data);

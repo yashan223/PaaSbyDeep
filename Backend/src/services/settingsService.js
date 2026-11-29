@@ -17,6 +17,9 @@ const DEFAULT_SETTINGS = {
   certbot_email: '',
   default_memory_mb: 512,
   max_deployments_retain: 20,
+  queue_concurrency: 2,
+  auto_rollback_default: true,
+  preview_domain_base: '',
   notification_webhook_url: '',
   notification_events: DEFAULT_NOTIFICATION_EVENTS,
 };
@@ -136,6 +139,32 @@ export async function updatePlatformSettings(input = {}) {
     maxDeploymentsRetain = retain;
   }
 
+  let queueConcurrency = Number(current.queue_concurrency || 2);
+  if (input.queue_concurrency !== undefined || input.queueConcurrency !== undefined) {
+    const conc = Number.parseInt(input.queue_concurrency ?? input.queueConcurrency, 10);
+    if (!Number.isInteger(conc) || conc < 1 || conc > 6) {
+      throw new Error('Build queue concurrency must be between 1 and 6.');
+    }
+    queueConcurrency = conc;
+  }
+
+  let autoRollbackDefault = current.auto_rollback_default !== false;
+  if (input.auto_rollback_default !== undefined || input.autoRollbackDefault !== undefined) {
+    autoRollbackDefault = Boolean(input.auto_rollback_default ?? input.autoRollbackDefault);
+  }
+
+  let previewDomainBase = current.preview_domain_base || '';
+  if (input.preview_domain_base !== undefined || input.previewDomainBase !== undefined) {
+    const rawBase = String(input.preview_domain_base ?? input.previewDomainBase ?? '').trim();
+    if (rawBase) {
+      const validBase = sanitizeDomain(rawBase);
+      if (!validBase) throw new Error('Invalid preview base domain (example: preview.example.com).');
+      previewDomainBase = validBase;
+    } else {
+      previewDomainBase = '';
+    }
+  }
+
   let notificationWebhookUrl = current.notification_webhook_url || '';
   if (input.notification_webhook_url !== undefined || input.notificationWebhookUrl !== undefined) {
     notificationWebhookUrl = sanitizeNotificationWebhookUrl(
@@ -158,6 +187,9 @@ export async function updatePlatformSettings(input = {}) {
         certbot_email = ${certbotEmail},
         default_memory_mb = ${defaultMemoryMb},
         max_deployments_retain = ${maxDeploymentsRetain},
+        queue_concurrency = ${queueConcurrency},
+        auto_rollback_default = ${autoRollbackDefault},
+        preview_domain_base = ${previewDomainBase},
         notification_webhook_url = ${notificationWebhookUrl},
         notification_events = ${JSON.stringify(notificationEvents)}::jsonb,
         updated_at = NOW()

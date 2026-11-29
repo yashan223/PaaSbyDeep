@@ -1,22 +1,21 @@
 import { Router } from 'express';
-import Docker from 'dockerode';
 import { getDb } from '../db/database.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
-import { enqueue } from '../services/deploymentQueue.js';
+import { enqueue, cancelDeployment, getQueueStatus } from '../services/deploymentQueue.js';
 import { broadcast } from '../services/ws.js';
 import {
-  ensureContainerOnSharedNetwork,
+  controlAppContainers,
   getActiveDeploymentLogs,
   getContainerLogs,
   getContainerStats,
   rollbackAppToDeployment,
+  runCronJobOnce,
 } from '../services/docker.js';
+import { getRemoteAppLogs, getRemoteAppStats } from '../services/nodeClient.js';
 import { recordAudit } from '../services/auditService.js';
 
 const router = Router();
 router.use(authenticate);
-
-const docker = new Docker();
 
 function parseId(raw) {
   const id = Number.parseInt(raw, 10);
@@ -53,6 +52,49 @@ router.get('/recent-logs', async (_req, res) => {
   } catch (err) {
     console.error('[Deploy] Recent logs error:', err.message);
     return res.status(500).json({ error: 'Failed to fetch recent logs.' });
+  }
+});
+
+router.get('/queue', (_req, res) => {
+  return res.json(getQueueStatus());
+});
+
+router.post('/deployments/:deploymentId/cancel', requireRole('admin', 'operator'), async (req, res) => {
+  const deploymentId = parseId(req.params.deploymentId);
+  if (!deploymentId) return res.status(400).json({ error: 'Invalid deployment ID.' });
+
+  try {
+    const result = await cancelDeployment(deploymentId);
+    void recordAudit({
+      req,
+      action: 'app.deploy_cancel',
+      targetType: 'deployment',
+      targetId: deploymentId,
+      targetName: `#${deploymentId}`,
+      details: result,
+    });
+    return res.json({ message: `Deployment #${deploymentId} cancellation (${result.phase}) triggered.`, ...result });
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'Failed to cancel deployment.' });
+  }
+});
+
+router.post('/:id/run-now', requireRole('admin', 'operator'), async (req, res) => {
+  const appId = parseId(req.params.id);
+  if (!appId) return res.status(400).json({ error: 'Invalid application ID.' });
+
+  try {
+    const sql = getDb();
+    const rows = await sql`SELECT * FROM applications WHERE id = ${appId}`;
+    if (!rows[0]) return res.status(404).json({ error: 'Application not found.' });
+    const app = rows[0];
+    if (app.app_type !== 'cron') {
+      return res.status(400).json({ error: 'Manual run-now is only for scheduled cron applications.' });
+    }
+    const result = await runCronJobOnce(app, { triggeredBy: 'manual', user: req.user });
+    return res.json({ message: `Cron task ran cleanly (exit code ${result.exitCode}).`, ...result });
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'Failed to run cron job.' });
   }
 });
 
@@ -119,17 +161,11 @@ router.post('/:id/restart', requireRole('admin', 'operator'), async (req, res) =
     if (!rows[0]) return res.status(404).json({ error: 'Application not found.' });
     const app = rows[0];
 
-    if (!app.container_id) {
-      return res.status(400).json({ error: 'No container associated with this application. Deploy it first.' });
-    }
-
-    const container = docker.getContainer(app.container_id);
-    await container.restart();
-    await ensureContainerOnSharedNetwork(app.container_id);
+    await controlAppContainers(app, 'restart');
     await sql`UPDATE applications SET status = 'running', updated_at = NOW() WHERE id = ${app.id}`;
     broadcast({ type: 'app:status', appId: app.id, appName: app.name, status: 'running' });
     void recordAudit({ req, action: 'app.restart', targetType: 'application', targetId: app.id, targetName: app.name });
-    return res.json({ message: `Container for '${app.name}' restarted.` });
+    return res.json({ message: `Container(s) for '${app.name}' restarted.` });
   } catch (err) {
     if (err.statusCode === 404) {
       const sql = getDb();
@@ -138,7 +174,7 @@ router.post('/:id/restart', requireRole('admin', 'operator'), async (req, res) =
       return res.status(404).json({ error: 'Container no longer exists. Please redeploy.' });
     }
     console.error('[Deploy] Restart error:', err.message);
-    return res.status(500).json({ error: `Failed to restart container: ${err.message}` });
+    return res.status(400).json({ error: err.message || 'Failed to restart container.' });
   }
 });
 
@@ -152,28 +188,16 @@ router.post('/:id/stop', requireRole('admin', 'operator'), async (req, res) => {
     if (!rows[0]) return res.status(404).json({ error: 'Application not found.' });
     const app = rows[0];
 
-    if (!app.container_id) {
-      return res.status(400).json({ error: 'No container associated with this application.' });
-    }
-
-    try {
-      const container = docker.getContainer(app.container_id);
-      await container.stop({ t: 10 });
-    } catch (err) {
-      if (err.statusCode === 304) {
-      } else if (err.statusCode === 404) {
-        await sql`UPDATE applications SET status = 'stopped', container_id = NULL, updated_at = NOW() WHERE id = ${app.id}`;
-        broadcast({ type: 'app:status', appId: app.id, appName: app.name, status: 'stopped' });
-        return res.json({ message: `Container for '${app.name}' was already removed.` });
-      } else {
-        throw err;
-      }
+    if (app.container_id || app.app_type === 'compose') {
+      await controlAppContainers(app, 'stop').catch((err) => {
+        if (err.statusCode !== 404) throw err;
+      });
     }
 
     await sql`UPDATE applications SET status = 'stopped', updated_at = NOW() WHERE id = ${app.id}`;
     broadcast({ type: 'app:status', appId: app.id, appName: app.name, status: 'stopped' });
     void recordAudit({ req, action: 'app.stop', targetType: 'application', targetId: app.id, targetName: app.name });
-    return res.json({ message: `Container for '${app.name}' stopped.` });
+    return res.json({ message: `Container(s) for '${app.name}' stopped.` });
   } catch (err) {
     console.error('[Deploy] Stop error:', err.message);
     return res.status(500).json({ error: `Failed to stop container: ${err.message}` });
@@ -237,10 +261,12 @@ router.get('/:id/container-logs', async (req, res) => {
 
   try {
     const sql = getDb();
-    const rows = await sql`SELECT id, name, container_id, status FROM applications WHERE id = ${appId}`;
+    const rows = await sql`SELECT id, name, container_id, status, app_type, replica_containers, target_node_id FROM applications WHERE id = ${appId}`;
     if (!rows[0]) return res.status(404).json({ error: 'Application not found.' });
 
-    const result = await getContainerLogs(rows[0], { tail });
+    const result = rows[0].target_node_id
+      ? await getRemoteAppLogs(rows[0], tail)
+      : await getContainerLogs(rows[0], { tail });
     return res.json(result);
   } catch (err) {
     console.error('[Deploy] Container logs error:', err.message);
@@ -254,10 +280,12 @@ router.get('/:id/container-stats', async (req, res) => {
 
   try {
     const sql = getDb();
-    const rows = await sql`SELECT id, name, container_id, status FROM applications WHERE id = ${appId}`;
+    const rows = await sql`SELECT id, name, container_id, status, app_type, replica_containers, target_node_id FROM applications WHERE id = ${appId}`;
     if (!rows[0]) return res.status(404).json({ error: 'Application not found.' });
 
-    const stats = await getContainerStats(rows[0]);
+    const stats = rows[0].target_node_id
+      ? await getRemoteAppStats(rows[0])
+      : await getContainerStats(rows[0]);
     return res.json(stats);
   } catch (err) {
     console.error('[Deploy] Container stats error:', err.message);

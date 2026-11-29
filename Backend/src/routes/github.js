@@ -6,6 +6,8 @@ import { encryptSecret, decryptSecret } from '../utils/crypto.js';
 import { classifyProject } from '../services/projectDetector.js';
 import { getPlatformSettings } from '../services/settingsService.js';
 
+import { sanitizeSubdirPath } from '../utils/sanitize.js';
+
 const router = Router();
 
 const GITHUB_API = 'https://api.github.com';
@@ -268,8 +270,9 @@ router.get('/repos/:owner/:repo/branches', async (req, res) => {
 
 async function fetchRepoFileText(owner, repo, filePath, branch, token) {
   try {
+    const encodedPath = String(filePath).split('/').map(encodeURIComponent).join('/');
     const data = await githubFetch(
-      `/repos/${owner}/${repo}/contents/${encodeURIComponent(filePath)}?ref=${encodeURIComponent(branch)}`,
+      `/repos/${owner}/${repo}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`,
       token
     );
     if (data?.content && data.encoding === 'base64') {
@@ -281,9 +284,19 @@ async function fetchRepoFileText(owner, repo, filePath, branch, token) {
 }
 
 router.get('/detect', async (req, res) => {
-  const { repo_url: repoUrl, branch = 'main', dockerfile_path: dockerfilePath = 'Dockerfile' } = req.query;
+  const {
+    repo_url: repoUrl,
+    branch = 'main',
+    dockerfile_path: dockerfilePath = 'Dockerfile',
+    root_directory: rawRootDir = '',
+  } = req.query;
   if (!repoUrl || typeof repoUrl !== 'string') {
     return res.status(400).json({ error: 'repo_url query parameter is required.' });
+  }
+
+  const safeRootDir = sanitizeSubdirPath(String(rawRootDir || ''));
+  if (safeRootDir === null) {
+    return res.status(400).json({ error: 'Invalid root_directory path.' });
   }
 
   let parsed;
@@ -306,14 +319,18 @@ router.get('/detect', async (req, res) => {
   try {
     const token = await getUserGithubToken(req.user.id);
     const refQuery = branch ? `?ref=${encodeURIComponent(String(branch))}` : '';
-    const contents = await githubFetch(`/repos/${owner}/${repo}/contents${refQuery}`, token);
+    const dirPrefix = safeRootDir ? `/${safeRootDir.split('/').map(encodeURIComponent).join('/')}` : '';
+    const contents = await githubFetch(`/repos/${owner}/${repo}/contents${dirPrefix}${refQuery}`, token);
     const files = Array.isArray(contents) ? contents.map((item) => item.name) : [];
     const lowerSet = new Set(files.map((f) => f.toLowerCase()));
 
-    const [packageJson, requirementsTxt, pyprojectToml] = await Promise.all([
-      lowerSet.has('package.json') ? fetchRepoFileText(owner, repo, 'package.json', String(branch), token) : '',
-      lowerSet.has('requirements.txt') ? fetchRepoFileText(owner, repo, 'requirements.txt', String(branch), token) : '',
-      lowerSet.has('pyproject.toml') ? fetchRepoFileText(owner, repo, 'pyproject.toml', String(branch), token) : '',
+    const joinRepoFile = (name) => (safeRootDir ? `${safeRootDir}/${name}` : name);
+    const [packageJson, requirementsTxt, pyprojectToml, composerJson, gemfile] = await Promise.all([
+      lowerSet.has('package.json') ? fetchRepoFileText(owner, repo, joinRepoFile('package.json'), String(branch), token) : '',
+      lowerSet.has('requirements.txt') ? fetchRepoFileText(owner, repo, joinRepoFile('requirements.txt'), String(branch), token) : '',
+      lowerSet.has('pyproject.toml') ? fetchRepoFileText(owner, repo, joinRepoFile('pyproject.toml'), String(branch), token) : '',
+      lowerSet.has('composer.json') ? fetchRepoFileText(owner, repo, joinRepoFile('composer.json'), String(branch), token) : '',
+      lowerSet.has('gemfile') ? fetchRepoFileText(owner, repo, joinRepoFile('Gemfile'), String(branch), token) : '',
     ]);
 
     const result = classifyProject({
@@ -321,6 +338,8 @@ router.get('/detect', async (req, res) => {
       packageJson: packageJson || null,
       requirementsTxt,
       pyprojectToml,
+      composerJson,
+      gemfile,
       dockerfilePath: String(dockerfilePath || 'Dockerfile'),
     });
 
@@ -328,6 +347,8 @@ router.get('/detect', async (req, res) => {
       projectType: result.projectType,
       label: result.label,
       hasDockerfile: result.hasDockerfile,
+      hasCompose: Boolean(result.hasCompose),
+      composeFile: result.composeFile || null,
       suggestedPort: result.suggestedPort,
     });
   } catch (err) {
@@ -392,7 +413,7 @@ router.post('/apps/:appId/webhook', requireRole('admin', 'operator'), async (req
       body: JSON.stringify({
         name: 'web',
         active: true,
-        events: ['push'],
+        events: ['push', 'pull_request'],
         config: {
           url: webhookUrl,
           content_type: 'json',

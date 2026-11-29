@@ -34,5 +34,54 @@ export const createServiceBucket = (id, payload) =>
 export const deleteServiceBucket = (id, bucketName) =>
   client.delete(`/services/${id}/buckets/${encodeURIComponent(bucketName)}`).then((r) => r.data);
 
+export const listBucketObjects = (id, bucketName, prefix = '') =>
+  client
+    .get(`/services/${id}/buckets/${encodeURIComponent(bucketName)}/objects`, { params: prefix ? { prefix } : undefined })
+    .then((r) => r.data);
+
+export const uploadBucketObject = (id, bucketName, key, file) =>
+  client
+    .post(`/services/${id}/buckets/${encodeURIComponent(bucketName)}/objects/upload`, file, {
+      headers: {
+        'Content-Type': file.type || 'application/octet-stream',
+        'X-Object-Key': encodeURIComponent(key),
+      },
+    })
+    .then((r) => r.data);
+
+export const downloadBucketObject = (id, bucketName, key) =>
+  client.get(`/services/${id}/buckets/${encodeURIComponent(bucketName)}/objects/download`, {
+    params: { key },
+    responseType: 'blob',
+  });
+
+export const presignBucketObject = (id, bucketName, key, expiresInSeconds = 3600) =>
+  client
+    .post(`/services/${id}/buckets/${encodeURIComponent(bucketName)}/objects/presign`, { key, expiresInSeconds })
+    .then((r) => r.data);
+
+export const deleteBucketObject = (id, bucketName, key) =>
+  client
+    .delete(`/services/${id}/buckets/${encodeURIComponent(bucketName)}/objects`, { params: { key } })
+    .then((r) => r.data);
+
+export const getServiceBackups = (id) =>
+  client.get(`/services/${id}/backups`).then((r) => r.data);
+
+export const createServiceBackup = (id, payload) =>
+  client.post(`/services/${id}/backups`, payload).then((r) => r.data);
+
+export const restoreServiceBackup = (id, backupId) =>
+  client.post(`/services/${id}/backups/${backupId}/restore`).then((r) => r.data);
+
+export const deleteServiceBackup = (backupId) =>
+  client.delete(`/services/backups/${backupId}`).then((r) => r.data);
+
+export const downloadServiceBackup = (backupId) =>
+  client.get(`/services/backups/${backupId}/download`, { responseType: 'blob' });
+
+export const saveBackupSchedule = (id, payload) =>
+  client.put(`/services/${id}/backup-schedule`, payload).then((r) => r.data);
+
 export const deleteService = (id, removeVolume = false) =>
   client.delete(`/services/${id}`, { params: { removeVolume: String(removeVolume) } }).then((r) => r.data);

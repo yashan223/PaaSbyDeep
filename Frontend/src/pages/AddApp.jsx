@@ -3,21 +3,32 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { Github, Search, Lock, Globe, ChevronDown, X, Check } from 'lucide-react';
 import { createApp } from '../api/apps';
 import { getServices } from '../api/services';
+import { getNodes } from '../api/nodes';
 import { getGithubStatus, getGithubRepos, getRepoBranches, detectGithubProject } from '../api/github';
 import RepoVisibilityFilter from '../components/RepoVisibilityFilter';
-import EnvVarsEditor from '../components/EnvVarsEditor';
-import VolumesEditor from '../components/VolumesEditor';
+import AppConfigFields from '../components/AppConfigFields';
 import { filterRepos } from '../utils/repoFilter';
 
 const DEFAULT_FORM = {
+  appType: 'web',
   name: '',
   repoUrl: '',
   branch: 'main',
+  rootDirectory: '',
   dockerfilePath: 'Dockerfile',
+  composePath: '',
+  preStartCommand: '',
+  startCommand: '',
+  cronSchedule: '',
   port: '',
+  replicas: '1',
+  targetNodeId: '',
   memoryLimitMb: '',
   cpuLimit: '',
   healthCheckPath: '',
+  autoRollback: true,
+  previewEnabled: false,
+  previewDomainBase: '',
   envVars: {},
   volumes: [],
 };
@@ -46,6 +57,7 @@ function AddApp() {
       : {}),
   }));
   const [services, setServices] = useState([]);
+  const [nodes, setNodes] = useState([]);
   const [ghConnected, setGhConnected] = useState(false);
   const [ghUsername, setGhUsername] = useState('');
   const [repos, setRepos] = useState([]);
@@ -64,15 +76,18 @@ function AddApp() {
   const repoPickerRef = useRef(null);
   const navigate = useNavigate();
 
-  const runDetection = useCallback(async (repoUrl, branch, dockerfilePath) => {
+  const runDetection = useCallback(async (repoUrl, branch, dockerfilePath, rootDirectory = '') => {
     if (!repoUrl || !repoUrl.includes('github.com/')) {
       setDetected(null);
       return;
     }
     setDetecting(true);
     try {
-      const res = await detectGithubProject(repoUrl, branch || 'main', dockerfilePath || 'Dockerfile');
+      const res = await detectGithubProject(repoUrl, branch || 'main', dockerfilePath || 'Dockerfile', rootDirectory || '');
       setDetected(res);
+      if (res?.hasCompose) {
+        setForm((f) => ({ ...f, appType: 'compose' }));
+      }
       if (res?.suggestedPort) {
         setForm((f) => (f.port ? f : { ...f, port: String(res.suggestedPort) }));
       }
@@ -84,9 +99,8 @@ function AddApp() {
   }, []);
 
   useEffect(() => {
-    getServices()
-      .then((list) => setServices(Array.isArray(list) ? list : []))
-      .catch(() => {});
+    getServices().then((list) => setServices(Array.isArray(list) ? list : [])).catch(() => {});
+    getNodes().then((res) => setNodes(Array.isArray(res?.nodes) ? res.nodes : [])).catch(() => {});
 
     getGithubStatus()
       .then((status) => {
@@ -119,7 +133,7 @@ function AddApp() {
         .catch(() => {});
       const url = initialRepo.html_url || initialRepo.clone_url;
       if (url) {
-        detectGithubProject(url, initialRepo.default_branch || 'main', 'Dockerfile')
+        detectGithubProject(url, initialRepo.default_branch || 'main', 'Dockerfile', '')
           .then((res) => {
             setDetected(res);
             if (res?.suggestedPort) {
@@ -135,7 +149,6 @@ function AddApp() {
     () => filterRepos(repos, repoSearch, repoVisibility),
     [repos, repoSearch, repoVisibility]
   );
-
   const activeHighlightedIdx = Math.min(highlightedIdx, Math.max(filteredRepos.length - 1, 0));
 
   const handleSelectRepo = (repo) => {
@@ -159,7 +172,7 @@ function AddApp() {
         .then((b) => setBranches(Array.isArray(b) ? b : []))
         .catch(() => setBranches([]));
     }
-    void runDetection(repoUrl, branch, form.dockerfilePath);
+    void runDetection(repoUrl, branch, form.dockerfilePath, form.rootDirectory);
   };
 
   const handleRepoSearchKeyDown = (e) => {
@@ -181,15 +194,15 @@ function AddApp() {
     }
   };
 
-  const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
-
   const validate = () => {
     if (!form.name.trim()) return 'Application name is required.';
     if (!/^[a-z0-9-]+$/.test(form.name.trim().toLowerCase())) return 'Name must be alphanumeric (dashes allowed).';
     if (!form.repoUrl.trim()) return 'Repository URL is required.';
-    if (!form.port) return 'Port is required.';
-    const port = Number(form.port);
-    if (isNaN(port) || !Number.isInteger(port) || port < 1024 || port > 65535) return 'Port must be an integer between 1024 and 65535.';
+    if (form.appType === 'web') {
+      if (!form.port) return 'Port is required for web applications.';
+      const port = Number(form.port);
+      if (isNaN(port) || !Number.isInteger(port) || port < 1024 || port > 65535) return 'Port must be an integer between 1024 and 65535.';
+    }
     return null;
   };
 
@@ -202,16 +215,27 @@ function AddApp() {
     setError('');
     try {
       const payload = {
+        app_type: form.appType || 'web',
         name: form.name.trim().toLowerCase(),
         repo_url: form.repoUrl.trim(),
         branch: form.branch.trim() || 'main',
+        root_directory: form.rootDirectory.trim(),
         dockerfile_path: form.dockerfilePath.trim() || 'Dockerfile',
-        port: Number(form.port),
+        compose_path: form.composePath.trim(),
+        pre_start_command: form.preStartCommand.trim(),
+        start_command: form.startCommand.trim(),
+        cron_schedule: form.cronSchedule.trim(),
+        port: form.port ? Number(form.port) : null,
+        replicas: Number(form.replicas) || 1,
+        target_node_id: form.targetNodeId ? Number(form.targetNodeId) : null,
         env_vars: form.envVars || {},
         volumes: (form.volumes || []).filter((v) => v.name?.trim() && v.containerPath?.trim()),
         memory_limit_mb: form.memoryLimitMb ? Number(form.memoryLimitMb) : null,
         cpu_limit: form.cpuLimit ? Number(form.cpuLimit) : null,
         health_check_path: form.healthCheckPath.trim(),
+        auto_rollback: Boolean(form.autoRollback),
+        preview_enabled: Boolean(form.previewEnabled),
+        preview_domain_base: form.previewDomainBase.trim(),
         project_type: detected?.projectType || 'auto',
       };
       const result = await createApp(payload);
@@ -231,13 +255,20 @@ function AddApp() {
     return (
       <div className="page">
         <div className="success-card">
-          <h2>🎉 Application Created!</h2>
-          <p><strong>{createdApp.name}</strong> was created successfully.</p>
+          <h2>Application Created!</h2>
+          <p><strong>{createdApp.name}</strong> ({createdApp.app_type || 'web'}) was created successfully.</p>
 
           <div className="form-group" style={{ marginTop: '20px' }}>
-            <label className="form-label">Webhook URL (for auto-deploy)</label>
+            <label className="form-label">GitHub Webhook URL</label>
             <code className="webhook-url">{apiUrl}/webhook/github/{appId}</code>
-            <p className="detail-hint">Add this to your GitHub/GitLab repository's webhook settings.</p>
+          </div>
+          <div className="form-group">
+            <label className="form-label">GitLab Webhook URL</label>
+            <code className="webhook-url">{apiUrl}/webhook/gitlab/{appId}</code>
+          </div>
+          <div className="form-group">
+            <label className="form-label">Bitbucket Webhook URL</label>
+            <code className="webhook-url">{apiUrl}/webhook/bitbucket/{appId}</code>
           </div>
 
           <div className="action-btns" style={{ marginTop: '20px' }}>
@@ -314,13 +345,9 @@ function AddApp() {
                       <button
                         type="button"
                         className="repo-picker-icon-btn"
-                        title={repoSearch ? 'Clear search' : 'Clear selected repository'}
                         onClick={() => {
-                          if (repoSearch) {
-                            setRepoSearch('');
-                          } else {
-                            setSelectedRepo('');
-                          }
+                          if (repoSearch) setRepoSearch('');
+                          else setSelectedRepo('');
                           setHighlightedIdx(0);
                           setRepoDropdownOpen(true);
                         }}
@@ -331,7 +358,6 @@ function AddApp() {
                     <button
                       type="button"
                       className="repo-picker-icon-btn"
-                      title={repoDropdownOpen ? 'Hide repositories' : 'Show repositories'}
                       onClick={() => setRepoDropdownOpen((open) => !open)}
                     >
                       <ChevronDown
@@ -409,159 +435,17 @@ function AddApp() {
             </div>
           )}
 
-          <div className="form-row">
-            <div className="form-group">
-              <label className="form-label" htmlFor="name">Application Name *</label>
-              <input
-                id="name"
-                type="text"
-                className="form-input"
-                value={form.name}
-                onChange={set('name')}
-                pattern={"[a-zA-Z0-9\\-]+"}
-                autoFocus
-              />
-              <span className="form-hint">Alphanumeric and dashes only</span>
-            </div>
-
-            <div className="form-group">
-              <label className="form-label" htmlFor="port">Port *</label>
-              <input
-                id="port"
-                type="number"
-                className="form-input"
-                value={form.port}
-                onChange={set('port')}
-                min="1024"
-                max="65535"
-              />
-            </div>
-          </div>
-
-          <div className="form-group">
-            <label className="form-label" htmlFor="repoUrl">Repository URL *</label>
-            <div style={{ display: 'flex', gap: '8px' }}>
-              <input
-                id="repoUrl"
-                type="url"
-                className="form-input"
-                value={form.repoUrl}
-                onChange={set('repoUrl')}
-                onBlur={() => runDetection(form.repoUrl.trim(), form.branch.trim(), form.dockerfilePath.trim())}
-              />
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => runDetection(form.repoUrl.trim(), form.branch.trim(), form.dockerfilePath.trim())}
-                disabled={detecting || !form.repoUrl.trim()}
-              >
-                <Search size={14} /> {detecting ? 'Detecting…' : 'Detect'}
-              </button>
-            </div>
-            {detected && (
-              <div className="detect-banner">
-                <Check size={13} />
-                <span>
-                  Detected: <strong>{detected.label}</strong>
-                  {detected.hasDockerfile
-                    ? ' — using repository Dockerfile'
-                    : detected.projectType !== 'unknown'
-                      ? ' — no Dockerfile found, auto-Dockerfile will be generated on deploy'
-                      : ' — add a Dockerfile to deploy'}
-                </span>
-              </div>
-            )}
-          </div>
-
-          <div className="form-row">
-            <div className="form-group">
-              <label className="form-label" htmlFor="branch">Branch</label>
-              <input
-                id="branch"
-                type="text"
-                list="branch-suggestions"
-                className="form-input"
-                value={form.branch}
-                onChange={set('branch')}
-              />
-              {branches.length > 0 && (
-                <datalist id="branch-suggestions">
-                  {branches.map((b) => (
-                    <option key={b} value={b} />
-                  ))}
-                </datalist>
-              )}
-            </div>
-
-            <div className="form-group">
-              <label className="form-label" htmlFor="dockerfilePath">Dockerfile Path</label>
-              <input
-                id="dockerfilePath"
-                type="text"
-                className="form-input"
-                value={form.dockerfilePath}
-                onChange={set('dockerfilePath')}
-              />
-            </div>
-          </div>
-
-          <div className="form-row">
-            <div className="form-group">
-              <label className="form-label" htmlFor="memoryLimitMb">Memory Limit (MB) <span className="form-optional">(optional)</span></label>
-              <input
-                id="memoryLimitMb"
-                type="number"
-                className="form-input"
-                value={form.memoryLimitMb}
-                onChange={set('memoryLimitMb')}
-                min="128"
-                max="16384"
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label" htmlFor="cpuLimit">CPU Limit (Cores) <span className="form-optional">(optional)</span></label>
-              <input
-                id="cpuLimit"
-                type="number"
-                step="0.1"
-                className="form-input"
-                value={form.cpuLimit}
-                onChange={set('cpuLimit')}
-                min="0.1"
-                max="16"
-              />
-            </div>
-          </div>
-
-          <div className="form-group">
-            <label className="form-label" htmlFor="healthCheckPath">HTTP Health Check Path <span className="form-optional">(optional)</span></label>
-            <input
-              id="healthCheckPath"
-              type="text"
-              className="form-input"
-              value={form.healthCheckPath}
-              onChange={set('healthCheckPath')}
-            />
-            <span className="form-hint">Polled after deploy and periodically while running. Must start with /.</span>
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Persistent Volumes <span className="form-optional">(optional)</span></label>
-            <VolumesEditor
-              volumes={form.volumes}
-              onChange={(volumes) => setForm((f) => ({ ...f, volumes }))}
-            />
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Environment Variables</label>
-            <EnvVarsEditor
-              value={form.envVars}
-              services={services}
-              onChange={(envVars) => setForm((f) => ({ ...f, envVars }))}
-            />
-          </div>
+          <AppConfigFields
+            form={form}
+            setForm={setForm}
+            services={services}
+            nodes={nodes}
+            branches={branches}
+            detected={detected}
+            detecting={detecting}
+            onDetect={runDetection}
+            autoFocusName
+          />
 
           <div className="form-actions">
             <button type="button" className="btn btn-secondary" onClick={() => navigate('/apps')}>

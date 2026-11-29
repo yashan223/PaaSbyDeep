@@ -1,5 +1,5 @@
 import { NavLink, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Box, Globe, Database, Terminal, Github, Users, ClipboardList, Settings, LogOut, X } from 'lucide-react';
+import { LayoutDashboard, Box, Globe, Database, Terminal, Github, Users, ClipboardList, Settings, LogOut, X, Cpu } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useState, useEffect } from 'react';
 import { getGithubStatus } from '../api/github';
@@ -102,6 +102,14 @@ function Sidebar({ isOpen = false, onClose }) {
           >
             <Database size={16} />
             <span>Databases</span>
+          </NavLink>
+          <NavLink
+            to="/nodes"
+            onClick={handleNavClick}
+            className={({ isActive }) => `sidebar-link${isActive ? ' sidebar-link--active' : ''}`}
+          >
+            <Cpu size={16} />
+            <span>Nodes</span>
           </NavLink>
           <NavLink
             to="/logs"

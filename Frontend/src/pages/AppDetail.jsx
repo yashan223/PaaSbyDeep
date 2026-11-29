@@ -3,7 +3,7 @@ import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   Play, RotateCcw, Square, Pencil, Trash2, ArrowLeft, GitBranch, GitCommit, Globe, Clock, Github,
   ShieldCheck, RefreshCw, FileCode2, Plus, ExternalLink, Terminal, Search, X, Copy, Check,
-  Activity, HardDrive, HeartPulse,
+  Activity, HardDrive, HeartPulse, Ban, Layers, GitPullRequest, Cpu,
 } from 'lucide-react';
 import StatusBadge from '../components/StatusBadge';
 import LogViewer from '../components/LogViewer';
@@ -16,8 +16,10 @@ import ContainerTerminal from '../components/ContainerTerminal';
 import { useAuth } from '../context/AuthContext';
 import { useWebSocket } from '../context/WebSocketContext';
 import {
-  getApp, deployApp, restartApp, stopApp, rollbackApp,
-  deleteApp, getAppLogs, getContainerLogs, getContainerStats, getDeployments,
+  getApp, deployApp, cancelDeployment, runCronNow, scaleApp,
+  restartApp, stopApp, rollbackApp, deleteApp, getAppLogs,
+  getContainerLogs, getContainerStats, getDeployments,
+  getAppPreviews, createAppPreview, deleteAppPreview,
 } from '../api/apps';
 import { getGithubStatus, createGithubWebhook } from '../api/github';
 import {
@@ -64,6 +66,13 @@ function AppDetail() {
   const [sslModalDomain, setSslModalDomain] = useState(null);
   const [configModalDomain, setConfigModalDomain] = useState(null);
   const [domainDeleteTarget, setDomainDeleteTarget] = useState(null);
+  const [previews, setPreviews] = useState([]);
+  const [previewBranch, setPreviewBranch] = useState('');
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [scaleInput, setScaleInput] = useState('1');
+  const [scaleBusy, setScaleBusy] = useState(false);
+  const [webhookProvider, setWebhookProvider] = useState('github');
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
   const { subscribe } = useWebSocket();
 
   const fetchRuntimeLogs = useCallback(async () => {
@@ -104,14 +113,16 @@ function AppDetail() {
 
   const fetchAll = useCallback(async () => {
     try {
-      const [appData, logsData, deplData, domData] = await Promise.allSettled([
+      const [appData, logsData, deplData, domData, prevData] = await Promise.allSettled([
         getApp(id),
         getAppLogs(id, selectedDeploymentId || undefined),
         getDeployments(id),
         getAppDomains(id),
+        getAppPreviews(id),
       ]);
       if (appData.status === 'fulfilled') {
         setApp(appData.value);
+        setScaleInput(String(appData.value?.replicas || 1));
         setError('');
       } else {
         setError(appData.reason?.response?.data?.error || appData.reason?.response?.data?.message || 'Failed to load app details.');
@@ -127,6 +138,9 @@ function AppDetail() {
       }
       if (domData.status === 'fulfilled') {
         setDomains(Array.isArray(domData.value) ? domData.value : []);
+      }
+      if (prevData.status === 'fulfilled') {
+        setPreviews(Array.isArray(prevData.value) ? prevData.value : []);
       }
     } catch (err) {
       setError(err?.response?.data?.error || err?.response?.data?.message || 'Failed to load app details.');
@@ -144,12 +158,14 @@ function AppDetail() {
       getDeployments(id),
       getAppDomains(id),
       getContainerLogs(id, 300),
+      getAppPreviews(id),
     ])
-      .then(([appData, logsData, deplData, domData, runtimeData]) => {
+      .then(([appData, logsData, deplData, domData, runtimeData, prevData]) => {
         if (!active) return;
         if (appData.status === 'fulfilled') {
           const loadedApp = appData.value;
           setApp(loadedApp);
+          setScaleInput(String(loadedApp?.replicas || 1));
           setError('');
           if (!logModeInitializedRef.current) {
             logModeInitializedRef.current = true;
@@ -178,6 +194,9 @@ function AppDetail() {
         if (runtimeData.status === 'fulfilled' && runtimeData.value) {
           setRuntimeInfo(runtimeData.value);
         }
+        if (prevData.status === 'fulfilled') {
+          setPreviews(Array.isArray(prevData.value) ? prevData.value : []);
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -191,6 +210,13 @@ function AppDetail() {
       if (msg.type === 'domains:changed' && (!msg.appId || Number(msg.appId) === numericId)) {
         getAppDomains(id)
           .then((list) => setDomains(Array.isArray(list) ? list : []))
+          .catch(() => {});
+        return;
+      }
+
+      if (msg.type === 'previews:changed' && (!msg.appId || Number(msg.appId) === numericId)) {
+        getAppPreviews(id)
+          .then((list) => setPreviews(Array.isArray(list) ? list : []))
           .catch(() => {});
         return;
       }
@@ -393,6 +419,70 @@ function AppDetail() {
     }
   };
 
+  const handleCancelDeploy = async (depId) => {
+    setActionError('');
+    try {
+      await cancelDeployment(depId);
+      await fetchAll();
+    } catch (err) {
+      setActionError(err?.response?.data?.error || 'Failed to cancel deployment.');
+    }
+  };
+
+  const handleScale = async (e) => {
+    e.preventDefault();
+    setScaleBusy(true);
+    setActionError('');
+    try {
+      await scaleApp(id, Number(scaleInput));
+      await fetchAll();
+    } catch (err) {
+      setActionError(err?.response?.data?.error || 'Failed to scale replicas.');
+    } finally {
+      setScaleBusy(false);
+    }
+  };
+
+  const handleRunCron = async () => {
+    setActionError('');
+    setActionLoading('CronRun');
+    try {
+      await runCronNow(id);
+      await fetchAll();
+    } catch (err) {
+      setActionError(err?.response?.data?.error || 'Cron execution failed.');
+    } finally {
+      setActionLoading('');
+    }
+  };
+
+  const handleCreatePreview = async (e) => {
+    e.preventDefault();
+    if (!previewBranch.trim()) return;
+    setPreviewBusy(true);
+    setActionError('');
+    try {
+      await createAppPreview(id, { branch: previewBranch.trim() });
+      setPreviewBranch('');
+      const list = await getAppPreviews(id);
+      setPreviews(Array.isArray(list) ? list : []);
+    } catch (err) {
+      setActionError(err?.response?.data?.error || 'Failed to deploy preview.');
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+
+  const handleDestroyPreview = async (previewId) => {
+    setActionError('');
+    try {
+      await deleteAppPreview(id, previewId);
+      setPreviews((prev) => prev.filter((p) => p.id !== previewId));
+    } catch (err) {
+      setActionError(err?.response?.data?.error || 'Failed to delete preview.');
+    }
+  };
+
   const handleRemoveDomain = async () => {
     if (!domainDeleteTarget) return;
     const target = domainDeleteTarget;
@@ -431,20 +521,32 @@ function AppDetail() {
           >
             <Play size={14} /> {actionLoading === 'Deploy' ? 'Deploying…' : 'Deploy Now'}
           </button>
-          <button
-            className="btn btn-secondary"
-            onClick={() => handleAction(restartApp, 'Restart')}
-            disabled={!!actionLoading}
-          >
-            <RotateCcw size={14} /> {actionLoading === 'Restart' ? 'Restarting…' : 'Restart'}
-          </button>
-          <button
-            className="btn btn-secondary"
-            onClick={() => handleAction(stopApp, 'Stop')}
-            disabled={!!actionLoading}
-          >
-            <Square size={14} /> {actionLoading === 'Stop' ? 'Stopping…' : 'Stop'}
-          </button>
+          {app.app_type === 'cron' ? (
+            <button
+              className="btn btn-secondary"
+              onClick={handleRunCron}
+              disabled={!!actionLoading}
+            >
+              <Clock size={14} /> {actionLoading === 'CronRun' ? 'Running…' : 'Run Now'}
+            </button>
+          ) : (
+            <>
+              <button
+                className="btn btn-secondary"
+                onClick={() => handleAction(restartApp, 'Restart')}
+                disabled={!!actionLoading}
+              >
+                <RotateCcw size={14} /> {actionLoading === 'Restart' ? 'Restarting…' : 'Restart'}
+              </button>
+              <button
+                className="btn btn-secondary"
+                onClick={() => handleAction(stopApp, 'Stop')}
+                disabled={!!actionLoading}
+              >
+                <Square size={14} /> {actionLoading === 'Stop' ? 'Stopping…' : 'Stop'}
+              </button>
+            </>
+          )}
           <Link to={`/apps/${id}/edit`} className="btn btn-secondary">
             <Pencil size={14} /> Edit
           </Link>
@@ -533,6 +635,62 @@ function AppDetail() {
               </div>
             )}
             <div className="detail-row">
+              <span className="detail-key">Workload Type</span>
+              <span className="detail-val">
+                <span className="project-type-pill">{app.app_type || 'web'}</span>
+                {app.auto_rollback !== false && app.app_type === 'web' && (
+                  <span className="form-hint" style={{ marginLeft: '8px' }}>Auto-Rollback On</span>
+                )}
+              </span>
+            </div>
+            <div className="detail-row">
+              <span className="detail-key"><Cpu size={13} /> Target Node</span>
+              <span className="detail-val">{app.target_node_name || 'Control Plane (Local)'}</span>
+            </div>
+            {app.root_directory && (
+              <div className="detail-row">
+                <span className="detail-key">Monorepo Root</span>
+                <span className="detail-val"><code>{app.root_directory}</code></span>
+              </div>
+            )}
+            {app.pre_start_command && (
+              <div className="detail-row">
+                <span className="detail-key">Pre-Start Hook</span>
+                <span className="detail-val"><code>{app.pre_start_command}</code></span>
+              </div>
+            )}
+            {app.cron_schedule && (
+              <div className="detail-row">
+                <span className="detail-key"><Clock size={13} /> Cron Schedule</span>
+                <span className="detail-val"><code>{app.cron_schedule}</code></span>
+              </div>
+            )}
+            {(app.app_type === 'web' || app.app_type === 'worker') && (
+              <div className="detail-row">
+                <span className="detail-key"><Layers size={13} /> Replicas</span>
+                <span className="detail-val">
+                  {canManage ? (
+                    <form onSubmit={handleScale} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      <input
+                        type="number"
+                        min="1"
+                        max="10"
+                        className="form-input"
+                        style={{ width: '64px', height: '28px', padding: '2px 8px' }}
+                        value={scaleInput}
+                        onChange={(e) => setScaleInput(e.target.value)}
+                      />
+                      <button type="submit" className="btn btn-xs btn-secondary" disabled={scaleBusy}>
+                        {scaleBusy ? 'Scaling…' : 'Scale'}
+                      </button>
+                    </form>
+                  ) : (
+                    <strong>{app.replicas || 1}</strong>
+                  )}
+                </span>
+              </div>
+            )}
+            <div className="detail-row">
               <span className="detail-key">Dockerfile</span>
               <span className="detail-val">{app.dockerfile_path || app.dockerfilePath || 'Dockerfile'}</span>
             </div>
@@ -582,10 +740,46 @@ function AppDetail() {
         </div>
 
         <div className="detail-card">
-          <h3 className="detail-card-title">Webhook URL</h3>
-          <code className="webhook-url">{apiUrl}/webhook/github/{id}</code>
-          <p className="detail-hint">Configure this in your GitHub/GitLab repository webhooks to trigger auto-deploys.</p>
-          {ghConnected && (app.repo_url || '').includes('github.com') && (
+          <div className="code-block-header">
+            <h3 className="detail-card-title" style={{ marginBottom: 0 }}>Git Push &amp; PR Webhooks</h3>
+            <div className="repo-filter-pills" role="group" aria-label="Webhook provider">
+              {['github', 'gitlab', 'bitbucket'].map((prov) => (
+                <button
+                  key={prov}
+                  type="button"
+                  className={`repo-filter-pill ${webhookProvider === prov ? 'repo-filter-pill--active' : ''}`}
+                  onClick={() => setWebhookProvider(prov)}
+                >
+                  {prov.charAt(0).toUpperCase() + prov.slice(1)}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '8px' }}>
+            <code className="webhook-url" style={{ flex: 1 }}>
+              {`${apiUrl}/webhook/${webhookProvider}/${id}`}
+            </code>
+            <button
+              type="button"
+              className="btn btn-xs btn-secondary"
+              onClick={() => {
+                navigator.clipboard?.writeText(`${apiUrl}/webhook/${webhookProvider}/${id}`).then(() => {
+                  setCopiedWebhook(true);
+                  setTimeout(() => setCopiedWebhook(false), 2000);
+                }).catch(() => {});
+              }}
+            >
+              {copiedWebhook ? <><Check size={11} /> Copied</> : <><Copy size={11} /> Copy</>}
+            </button>
+          </div>
+          <p className="detail-hint">
+            {webhookProvider === 'github'
+              ? 'GitHub: Content-Type application/json with Secret = WEBHOOK_SECRET.'
+              : webhookProvider === 'gitlab'
+                ? 'GitLab: Push / Merge Request Hook with Secret Token = WEBHOOK_SECRET.'
+                : 'Bitbucket: Append ?token=WEBHOOK_SECRET or set HMAC SHA-256 secret.'}
+          </p>
+          {ghConnected && webhookProvider === 'github' && (app.repo_url || '').includes('github.com') && (
             <div style={{ marginTop: '12px' }}>
               <button
                 className="btn btn-secondary btn-sm"
@@ -600,15 +794,16 @@ function AppDetail() {
         </div>
       </div>
 
-      <div className="section">
-        <div className="section-header-row">
-          <h3 className="section-title" style={{ marginBottom: 0 }}>
-            Domains &amp; SSL ({domains.length})
-          </h3>
-          <Link to="/domains" className="btn btn-xs btn-secondary">
-            Manage All Domains
-          </Link>
-        </div>
+      {(app.app_type === 'web' || app.app_type === 'compose' || !app.app_type) && (
+        <div className="section">
+          <div className="section-header-row">
+            <h3 className="section-title" style={{ marginBottom: 0 }}>
+              Domains &amp; SSL ({domains.length})
+            </h3>
+            <Link to="/domains" className="btn btn-xs btn-secondary">
+              Manage All Domains
+            </Link>
+          </div>
 
         <div className="detail-card">
           {domainNotice && <div className="alert alert-success" style={{ marginBottom: '12px' }}>{domainNotice}</div>}
@@ -733,6 +928,82 @@ function AppDetail() {
           )}
         </div>
       </div>
+      )}
+
+      {(app.app_type === 'web' || !app.app_type) && (
+        <div className="section">
+          <h3 className="section-title" style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+            <GitPullRequest size={15} /> Branch &amp; PR Preview Environments ({previews.length})
+          </h3>
+          <div className="detail-card">
+            {canManage && (
+              <form className="domain-add-form" onSubmit={handleCreatePreview} style={{ marginBottom: previews.length ? '14px' : 0 }}>
+                <div className="domain-add-field domain-add-field--wide">
+                  <input
+                    type="text"
+                    className="form-input"
+                    value={previewBranch}
+                    onChange={(e) => setPreviewBranch(e.target.value)}
+                    placeholder="Branch name (e.g. feat/new-ui)"
+                  />
+                </div>
+                <button type="submit" className="btn btn-secondary" disabled={previewBusy || !previewBranch.trim()}>
+                  <Plus size={14} /> {previewBusy ? 'Deploying Preview…' : 'Deploy Branch Preview'}
+                </button>
+              </form>
+            )}
+            {previews.length === 0 ? (
+              <div className="empty-state-sm" style={{ marginTop: canManage ? '10px' : 0 }}>
+                No active preview environments. Deploy any branch above or enable PR Previews in Edit Settings.
+              </div>
+            ) : (
+              <div className="table-wrapper">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>PR / Branch</th>
+                      <th>Status</th>
+                      <th>Access URL</th>
+                      <th>Updated</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {previews.map((p) => (
+                      <tr key={p.id}>
+                        <td>
+                          {p.pr_number ? <strong>PR #{p.pr_number} · </strong> : null}
+                          <code>{p.branch}</code>
+                        </td>
+                        <td><StatusBadge status={p.status} /></td>
+                        <td>
+                          {p.access_url ? (
+                            <a href={p.access_url} target="_blank" rel="noreferrer" className="app-access-link">
+                              {p.access_url} <ExternalLink size={11} />
+                            </a>
+                          ) : '—'}
+                        </td>
+                        <td>{p.updated_at ? new Date(p.updated_at).toLocaleString() : '—'}</td>
+                        <td>
+                          {canManage && (
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-danger"
+                              onClick={() => handleDestroyPreview(p.id)}
+                            >
+                              <Trash2 size={11} /> Destroy
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="section">
         <h3 className="section-title">Deployment History</h3>
@@ -787,6 +1058,16 @@ function AppDetail() {
                           >
                             <Terminal size={11} /> View Logs
                           </button>
+                          {canManage && (d.status === 'pending' || d.status === 'running') && (
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-danger"
+                              onClick={() => handleCancelDeploy(depId)}
+                              title="Cancel pending or running deployment"
+                            >
+                              <Ban size={11} /> Cancel
+                            </button>
+                          )}
                           {canRollbackRow && (
                             <button
                               type="button"
