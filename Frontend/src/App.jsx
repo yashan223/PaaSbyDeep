@@ -49,7 +49,7 @@ function AppRoutes() {
         <Route path="databases" element={<Services />} />
         <Route path="services" element={<Services />} />
         <Route path="nodes" element={<AdminRoute><Nodes /></AdminRoute>} />
-        <Route path="logs" element={<LiveLogs />} />
+        <Route path="logs" element={<AdminRoute><LiveLogs /></AdminRoute>} />
         <Route path="github" element={<AdminRoute><GitHubConnect /></AdminRoute>} />
         <Route path="users" element={<AdminRoute><Users /></AdminRoute>} />
         <Route path="audit" element={<AdminRoute><AuditLogs /></AdminRoute>} />

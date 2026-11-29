@@ -105,16 +105,16 @@ function Sidebar({ isOpen = false, onClose }) {
             <Database size={16} />
             <span>Databases</span>
           </NavLink>
-          <NavLink
-            to="/logs"
-            onClick={handleNavClick}
-            className={({ isActive }) => `sidebar-link${isActive ? ' sidebar-link--active' : ''}`}
-          >
-            <Terminal size={16} />
-            <span>Live Logs</span>
-          </NavLink>
           {isAdmin && (
             <>
+              <NavLink
+                to="/logs"
+                onClick={handleNavClick}
+                className={({ isActive }) => `sidebar-link${isActive ? ' sidebar-link--active' : ''}`}
+              >
+                <Terminal size={16} />
+                <span>Live Logs</span>
+              </NavLink>
               <NavLink
                 to="/nodes"
                 onClick={handleNavClick}

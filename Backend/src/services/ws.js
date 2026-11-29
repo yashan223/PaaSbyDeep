@@ -194,7 +194,7 @@ export function initWebSocket(server) {
     sendJson(ws, { type: 'connected', timestamp: new Date().toISOString() });
 
     const recentLogs = getRecentServerLogs();
-    if (recentLogs.length > 0) {
+    if (ws.user?.role === 'admin' && recentLogs.length > 0) {
       sendJson(ws, { type: 'server:logs:history', entries: recentLogs });
     }
 
@@ -231,7 +231,7 @@ export function initWebSocket(server) {
   }, 30000);
 
   setServerLogListener((entry) => {
-    broadcast({ type: 'server:log', entry });
+    broadcast({ type: 'server:log', entry }, { adminsOnly: true });
   });
 
   console.log('[WS] WebSocket server ready on /api/ws');
@@ -240,11 +240,13 @@ export function initWebSocket(server) {
 
 /**
  * Broadcast an event JSON payload to all connected authenticated clients.
+ * Pass `{ adminsOnly: true }` to skip non-admin sockets.
  */
-export function broadcast(payload) {
+export function broadcast(payload, { adminsOnly = false } = {}) {
   if (!wss || wss.clients.size === 0) return;
   const message = JSON.stringify(payload);
   for (const client of wss.clients) {
+    if (adminsOnly && client.user?.role !== 'admin') continue;
     if (client.readyState === WebSocket.OPEN) {
       client.send(message);
     }

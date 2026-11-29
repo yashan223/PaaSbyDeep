@@ -25,7 +25,7 @@ function parseId(raw) {
   return id;
 }
 
-router.get('/recent-logs', async (_req, res) => {
+router.get('/recent-logs', requireRole('admin'), async (_req, res) => {
   try {
     const sql = getDb();
     const rows = await sql`
